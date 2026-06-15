@@ -1,0 +1,2305 @@
+﻿<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>GOLOSO PERIFERS-Sistema Pos ERP</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: 'var(--brand-50)',
+                            100: 'var(--brand-100)',
+                            500: 'var(--brand-500)',
+                            600: 'var(--brand-600)',
+                            900: 'var(--brand-900)',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <style>
+        :root {
+            --brand-50: #f8fafc;
+            --brand-100: #f1f5f9;
+            --brand-500: #64748b;
+            --brand-600: #475569;
+            --brand-900: #0f172a;
+        }
+        
+        #printable-section { display: none; }
+        
+        @page {
+            margin: 0; 
+        }
+
+        @media print {
+            body, html { background-color: white !important; margin: 0; padding: 0; }
+            #main-app { display: none !important; }
+            #printable-section { display: block !important; }
+            
+            .format-invoice {
+                width: 100%;
+                max-width: 210mm; 
+                margin: 0 auto;
+                padding: 15mm;
+                color: black;
+                font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            }
+            .format-invoice .invoice-header { display: flex; justify-content: space-between; border-bottom: 2px solid #1e293b; padding-bottom: 20px; margin-bottom: 30px; }
+            .format-invoice .invoice-table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
+            .format-invoice .invoice-table th, .format-invoice .invoice-table td { border: 1px solid #cbd5e1; padding: 12px; text-align: left; }
+            .format-invoice .invoice-table th { background-color: #f8fafc !important; -webkit-print-color-adjust: exact; font-weight: bold; color: #1e293b; }
+            .format-invoice .invoice-totals { width: 50%; float: right; }
+            .format-invoice .invoice-totals div { display: flex; justify-content: space-between; padding: 8px 0; font-size: 16px; }
+            .format-invoice .invoice-totals .total-row { border-top: 2px solid #1e293b; font-size: 20px; font-weight: bold; margin-top: 10px; padding-top: 10px; }
+            
+            .format-ticket {
+                width: 80mm; 
+                margin: 0 auto;
+                padding: 10mm 5mm; 
+                color: black;
+                font-family: 'Courier New', Courier, monospace;
+                font-size: 12px;
+            }
+            .format-ticket .dashed-line { border-top: 1px dashed black; margin: 8px 0; }
+            .format-ticket table { width: 100%; text-align: left; font-size: 12px; border-collapse: collapse; }
+            .format-ticket th { padding-bottom: 5px; }
+        }
+
+        @media (max-width: 1023px) {
+            #main-app {
+                padding-bottom: 84px;
+            }
+
+            .mobile-bottom-nav {
+                box-shadow: 0 -10px 30px rgba(15, 23, 42, 0.18);
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans antialiased overflow-hidden">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect, useCallback } = React;
+
+        function useLocalStorage(key, initialValue) {
+            const [storedValue, setStoredValue] = useState(() => {
+                try {
+                    const item = window.localStorage.getItem(key);
+                    return item ? JSON.parse(item) : initialValue;
+                } catch (error) {
+                    return initialValue;
+                }
+            });
+            const setValue = (value) => {
+                try {
+                    const valueToStore = value instanceof Function ? value(storedValue) : value;
+                    setStoredValue(valueToStore);
+                    window.localStorage.setItem(key, JSON.stringify(valueToStore));
+                } catch (error) {
+                    console.error("Error guardando datos:", error);
+                }
+            };
+            return [storedValue, setValue];
+        }
+
+        const Icons = {
+            LayoutDashboard: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>,
+            ShoppingCart: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>,
+            Search: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>,
+            Trash: () => <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>,
+            Edit: () => <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>,
+            Dollar: () => <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>,
+            Eye: () => <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>,
+            Printer: () => <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>,
+            Users: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>,
+            UserPlus: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>,
+            User: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>,
+            Package: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>,
+            Settings: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>,
+            TrendingUp: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>,
+            TrendingDown: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"></polyline><polyline points="16 17 22 17 22 11"></polyline></svg>,
+            Wallet: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>,
+            Switch: () => <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg>,
+            Image: () => <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>,
+            Palette: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>,
+            Ban: () => <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>,
+            Receipt: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></svg>,
+            Globe: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        };
+
+        const THEMES = {
+            goloso: { 50: '#f3fff6', 100: '#d9fbe3', 500: '#63d84f', 600: '#3db62f', 900: '#050505' },
+            green: { 50: '#f0fdf4', 100: '#dcfce7', 500: '#22c55e', 600: '#16a34a', 900: '#052e16' },
+            blue: { 50: '#eff6ff', 100: '#dbeafe', 500: '#3b82f6', 600: '#2563eb', 900: '#1e3a8a' },
+            slate: { 50: '#f8fafc', 100: '#f1f5f9', 500: '#64748b', 600: '#475569', 900: '#0f172a' }
+        };
+
+        const initialProducts = [
+            { id: 1, name: 'Camiseta Básica', price: 850.00, stock: 120, category: 'Ropa', source: 'eBay', tracking: '', weight: '', note: 'Negro', courierStatus: 'En almacén' },
+            { id: 2, name: 'Pantalón Jean', price: 1850.00, stock: 95, category: 'Ropa', source: 'Amazon', tracking: '', weight: '', note: 'Azul oscuro', courierStatus: 'Entregado' }
+        ];
+
+        const initialUsers = [
+            { id: 1, name: 'Esteven Rodriguez', role: 'Admin' }
+        ];
+
+        const initialCustomers = [
+            { id: 1, name: 'Consumidor Final', phone: '', address: 'N/A', creditLimit: 0, balance: 0 }
+        ];
+
+        const purchasePlatforms = ['eBay', 'Temu', 'Amazon', 'AliExpress', 'Otro'];
+        const courierStates = ['Pendiente', 'En Transito', 'Entregado', 'Perdido'];
+        const courierRatePerPound = 180;
+        const productCourierStates = ['En almacén', 'En courier', 'Entregado', 'Vendido'];
+        const warrantyText = 'Garantía limitada: Este artículo cuenta con tres (3) días de cobertura a partir de la fecha de entrega. La garantía no cubre daños ocasionados por caídas, contacto con líquidos, manipulación inadecuada, alteraciones físicas ni desperfectos derivados de un uso posterior a la recepción.';
+        const ticketWarrantyText = 'Garantía limitada: 3 días desde la entrega. No cubre caídas, agua ni manipulación inadecuada.';
+        const ownerSignatureName = 'Esteven Rodriguez';
+
+        const splitTrackingList = (value) => Array.from(new Set(
+            String(value || '')
+                .split(/[\n,;]+/g)
+                .map(text => text.trim())
+                .filter(Boolean)
+        ));
+
+        const getEbayTrackingList = (item) => {
+            if (!item) return [];
+            if (Array.isArray(item.trackings) && item.trackings.length) return splitTrackingList(item.trackings.join('\n'));
+            if (item.tracking) return splitTrackingList(item.tracking);
+            return [];
+        };
+
+        const getEbayGroupKey = (item) => {
+            if (!item) return '';
+            return (item.orderRef || item.groupRef || '').trim() || `item-${item.id}`;
+        };
+
+        const getEbayGroupLabel = (item) => {
+            const orderRef = (item.orderRef || item.groupRef || '').trim();
+            const tracks = getEbayTrackingList(item);
+            const pieces = [];
+            if (orderRef) pieces.push(`Orden ${orderRef}`);
+            pieces.push(item.platform || 'eBay');
+            pieces.push(item.name || 'Artículo');
+            if (tracks.length > 0) pieces.push(`${tracks.length} tracking${tracks.length === 1 ? '' : 's'}`);
+            return pieces.join(' · ');
+        };
+
+        function App() {
+            const [activeView, setActiveView] = useState('pos');
+            const viewLabels = {
+                dashboard: 'Dashboard/ERP',
+                pos: 'Caja POS',
+                logistics: 'Compras y Courier',
+                inventory: 'Inventario Local',
+                expenses: 'Gastos / Reembolsos',
+                invoices: 'Facturas',
+                settings: 'Configuración'
+            };
+            
+            const [businessName, setBusinessName] = useLocalStorage('pos_businessName', 'GOLOSO PERIFERS'); 
+            const [businessAddress, setBusinessAddress] = useLocalStorage('pos_address', 'Santo Domingo, República Dominicana');
+            const [logoUrl, setLogoUrl] = useLocalStorage('pos_logoUrl', ''); 
+            const [activeTheme, setActiveTheme] = useLocalStorage('pos_theme', 'goloso');
+            const [appBackgroundMode, setAppBackgroundMode] = useLocalStorage('pos_backgroundMode', 'light');
+            const [printFormat, setPrintFormat] = useLocalStorage('pos_printFormat', 'ticket');
+
+            const [products, setProducts] = useLocalStorage('pos_products', initialProducts);
+            const [users, setUsers] = useLocalStorage('pos_users', initialUsers);
+            const [customers, setCustomers] = useLocalStorage('pos_customers', initialCustomers);
+            const [salesHistory, setSalesHistory] = useLocalStorage('pos_salesHistory', []);
+            
+            // NUEVO: ESTADOS PARA GASTOS Y EBAY
+            const [expenses, setExpenses] = useLocalStorage('pos_expenses', []);
+            const [ebayItems, setEbayItems] = useLocalStorage('pos_ebayItems', []);
+            
+            const [currentUser, setCurrentUser] = useState(users[0] || initialUsers[0]);
+            const [cart, setCart] = useState([]);
+            const [searchQuery, setSearchQuery] = useState('');
+            const [dashboardPeriod, setDashboardPeriod] = useLocalStorage('pos_dashboardPeriod', new Date().toISOString().slice(0, 7));
+            
+            // NUEVO: ESTADO PARA ENVÍOS EN EL POS
+            const [shippingData, setShippingData] = useState({ cost: '', location: '' });
+            const [saleDiscount, setSaleDiscount] = useState('');
+            
+            const [editingProductId, setEditingProductId] = useState(null);
+            const [newProduct, setNewProduct] = useState({ name: '', price: '', stock: '', category: 'General', source: 'eBay', tracking: '', weight: '', note: '', courierStatus: 'En almacén' });
+            
+            const [editingCustomerId, setEditingCustomerId] = useState(null);
+            const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', address: '', creditLimit: '' });
+            
+            const [newUser, setNewUser] = useState({ name: '', role: 'Cajero' });
+            
+            // ACTUALIZADO: FORMULARIO DE GASTOS CON TIPO Y EBAY_ID
+            const [newExpense, setNewExpense] = useState({ type: 'Uber Transporte', description: '', amount: '', pounds: '', date: new Date().toISOString().split('T')[0], ebayId: '' });
+            
+            // NUEVO: FORMULARIO DE EBAY
+            const [newEbayItem, setNewEbayItem] = useState({ platform: 'eBay', orderRef: '', name: '', tracking: '', vendor: '', quantity: 1, cost: '', courierStatus: 'En Transito', deliveredToCourier: false });
+            const [editingEbayItemId, setEditingEbayItemId] = useState(null);
+
+            const [selectedCustomerId, setSelectedCustomerId] = useState(1);
+            const [viewingInvoice, setViewingInvoice] = useState(null);
+
+
+            const [dbUrl, setDbUrl] = useLocalStorage('pos_supabaseUrl', '');
+            const [dbAnonKey, setDbAnonKey] = useLocalStorage('pos_supabaseAnonKey', '');
+            const [dbEmail, setDbEmail] = useLocalStorage('pos_supabaseEmail', '');
+            const [dbPassword, setDbPassword] = useState('');
+            const [dbSession, setDbSession] = useState(null);
+            const [dbStatus, setDbStatus] = useState('Sin conexión a la nube');
+            const [dbReady, setDbReady] = useState(false);
+            const [dbLoading, setDbLoading] = useState(false);
+
+            const supabaseClient = useMemo(() => {
+                if (!window.supabase?.createClient || !dbUrl || !dbAnonKey) return null;
+                try {
+                    return window.supabase.createClient(dbUrl.trim(), dbAnonKey.trim(), {
+                        auth: {
+                            persistSession: true,
+                            autoRefreshToken: true,
+                            detectSessionInUrl: true
+                        }
+                    });
+                } catch (error) {
+                    console.error('No se pudo crear el cliente de Supabase:', error);
+                    return null;
+                }
+            }, [dbUrl, dbAnonKey]);
+
+            const applyPersistedSnapshot = (payload = {}) => {
+                if (!payload || typeof payload !== 'object') return;
+                if (payload.businessName !== undefined) setBusinessName(payload.businessName || '');
+                if (payload.businessAddress !== undefined) setBusinessAddress(payload.businessAddress || '');
+                if (payload.logoUrl !== undefined) setLogoUrl(payload.logoUrl || '');
+                if (payload.activeTheme !== undefined) setActiveTheme(payload.activeTheme || 'goloso');
+                if (payload.appBackgroundMode !== undefined) setAppBackgroundMode(payload.appBackgroundMode || 'light');
+                if (payload.printFormat !== undefined) setPrintFormat(payload.printFormat || 'ticket');
+                if (payload.dashboardPeriod !== undefined) setDashboardPeriod(payload.dashboardPeriod || new Date().toISOString().slice(0, 7));
+                if (Array.isArray(payload.products)) setProducts(payload.products);
+                if (Array.isArray(payload.users)) {
+                    setUsers(payload.users);
+                    setCurrentUser(payload.users[0] || initialUsers[0]);
+                }
+                if (Array.isArray(payload.customers)) {
+                    setCustomers(payload.customers);
+                    if (!payload.customers.some(customer => customer.id === selectedCustomerId)) {
+                        setSelectedCustomerId(payload.customers[0]?.id || 1);
+                    }
+                }
+                if (Array.isArray(payload.salesHistory)) setSalesHistory(payload.salesHistory);
+                if (Array.isArray(payload.expenses)) setExpenses(payload.expenses);
+                if (Array.isArray(payload.ebayItems)) setEbayItems(payload.ebayItems);
+                if (payload.selectedCustomerId !== undefined) {
+                    setSelectedCustomerId(payload.selectedCustomerId || 1);
+                }
+            };
+
+            const dbSnapshot = useMemo(() => ({
+                businessName,
+                businessAddress,
+                logoUrl,
+                activeTheme,
+                appBackgroundMode,
+                printFormat,
+                dashboardPeriod,
+                products,
+                users,
+                customers,
+                salesHistory,
+                expenses,
+                ebayItems,
+                selectedCustomerId
+            }), [
+                businessName,
+                businessAddress,
+                logoUrl,
+                activeTheme,
+                appBackgroundMode,
+                printFormat,
+                dashboardPeriod,
+                products,
+                users,
+                customers,
+                salesHistory,
+                expenses,
+                ebayItems,
+                selectedCustomerId
+            ]);
+
+            const pushSnapshotToDatabase = async (snapshot = dbSnapshot, quiet = false) => {
+                if (!supabaseClient || !dbSession) return false;
+                const { error } = await supabaseClient
+                    .from('app_state')
+                    .upsert({
+                        id: 'main',
+                        payload: snapshot,
+                        updated_at: new Date().toISOString()
+                    });
+                if (error) throw error;
+                if (!quiet) {
+                    setDbStatus('Sincronizado en la nube a las ' + new Date().toLocaleTimeString());
+                }
+                return true;
+            };
+
+            const handleDbLogin = async () => {
+                if (!supabaseClient) {
+                    alert('Primero agrega la URL y la clave anon de Supabase.');
+                    return;
+                }
+                if (!dbEmail.trim() || !dbPassword.trim()) {
+                    alert('Ingresa tu correo y contraseña de Supabase.');
+                    return;
+                }
+                setDbStatus('Iniciando sesión...');
+                const { error } = await supabaseClient.auth.signInWithPassword({
+                    email: dbEmail.trim(),
+                    password: dbPassword
+                });
+                if (error) {
+                    setDbStatus('Error de acceso: ' + error.message);
+                    alert('No se pudo iniciar sesión: ' + error.message);
+                    return;
+                }
+                setDbPassword('');
+                setDbStatus('Sesión iniciada. Cargando datos...');
+            };
+
+            const handleDbLogout = async () => {
+                if (!supabaseClient) return;
+                await supabaseClient.auth.signOut();
+                setDbStatus('Sesión cerrada. Modo local activo.');
+                setDbReady(false);
+            };
+
+            const handleDbSyncNow = async () => {
+                try {
+                    await pushSnapshotToDatabase(dbSnapshot, false);
+                } catch (error) {
+                    console.error('No se pudo sincronizar:', error);
+                    setDbStatus('No se pudo sincronizar: ' + error.message);
+                    alert('No se pudo sincronizar: ' + error.message);
+                }
+            };
+
+            useEffect(() => {
+                if (!supabaseClient) {
+                    setDbSession(null);
+                    setDbReady(false);
+                    setDbStatus('Modo local activo. Añade Supabase para guardar en la nube.');
+                    return;
+                }
+
+                let cancelled = false;
+                supabaseClient.auth.getSession().then(({ data, error }) => {
+                    if (cancelled) return;
+                    if (error) {
+                        setDbStatus('No se pudo leer la sesión: ' + error.message);
+                        return;
+                    }
+                    setDbSession(data.session || null);
+                    if (!data.session) {
+                        setDbStatus('Conecta tu cuenta de Supabase para sincronizar.');
+                    }
+                });
+
+                const { data: authListener } = supabaseClient.auth.onAuthStateChange((_event, session) => {
+                    if (cancelled) return;
+                    setDbSession(session || null);
+                    setDbReady(false);
+                    setDbStatus(session ? 'Sesión conectada. Cargando datos...' : 'Sesión cerrada. Modo local activo.');
+                });
+
+                return () => {
+                    cancelled = true;
+                    authListener?.subscription?.unsubscribe?.();
+                };
+            }, [supabaseClient]);
+
+            useEffect(() => {
+                if (!supabaseClient || !dbSession) {
+                    if (supabaseClient && !dbSession) {
+                        setDbReady(false);
+                    }
+                    return;
+                }
+
+                let cancelled = false;
+                const loadRemoteSnapshot = async () => {
+                    setDbLoading(true);
+                    setDbStatus('Cargando datos desde la nube...');
+                    const { data, error } = await supabaseClient
+                        .from('app_state')
+                        .select('payload')
+                        .eq('id', 'main')
+                        .maybeSingle();
+
+                    if (cancelled) return;
+
+                    if (error) {
+                        setDbLoading(false);
+                        setDbReady(false);
+                        setDbStatus('Error al cargar la nube: ' + error.message);
+                        return;
+                    }
+
+                    if (data?.payload) {
+                        applyPersistedSnapshot(data.payload);
+                        setDbStatus('Datos cargados desde la nube.');
+                    } else {
+                        setDbStatus('Nube vacía. Se guardará el estado actual.');
+                    }
+
+                    setDbReady(true);
+                    setDbLoading(false);
+                };
+
+                loadRemoteSnapshot();
+
+                return () => {
+                    cancelled = true;
+                };
+            }, [supabaseClient, dbSession]);
+
+            useEffect(() => {
+                if (!supabaseClient || !dbSession || !dbReady) return;
+                const timer = window.setTimeout(() => {
+                    pushSnapshotToDatabase(dbSnapshot, true).catch(error => {
+                        console.error('Error al sincronizar automáticamente:', error);
+                        setDbStatus('No se pudo sincronizar: ' + error.message);
+                    });
+                }, 1200);
+                return () => window.clearTimeout(timer);
+            }, [supabaseClient, dbSession, dbReady, dbSnapshot]);
+
+            const purchaseGroups = useMemo(() => {
+                const groups = new Map();
+                ebayItems.forEach(item => {
+                    const key = getEbayGroupKey(item);
+                    if (!groups.has(key)) {
+                        groups.set(key, {
+                            key,
+                            orderRef: (item.orderRef || item.groupRef || '').trim(),
+                            items: [],
+                            totalQty: 0,
+                            totalCost: 0,
+                            totalWeight: 0
+                        });
+                    }
+                    const group = groups.get(key);
+                    group.items.push(item);
+                    group.totalQty += parseInt(item.quantity) || 1;
+                    group.totalCost += parseFloat(item.cost) || 0;
+                    const itemWeight = parseFloat(item.weightTotal ?? item.weight ?? 0) || 0;
+                    group.totalWeight += itemWeight;
+                });
+
+                return [...groups.values()].map(group => ({
+                    ...group,
+                    label: group.orderRef
+                        ? `Orden ${group.orderRef} · ${group.items.length} artículo${group.items.length === 1 ? '' : 's'}`
+                        : `${group.items[0]?.platform || 'eBay'} · ${group.items[0]?.name || 'Artículo'}`
+                }));
+            }, [ebayItems]);
+
+            useEffect(() => {
+                const root = document.documentElement;
+                const themeColors = THEMES[activeTheme];
+                if(themeColors) {
+                    root.style.setProperty('--brand-50', themeColors[50]);
+                    root.style.setProperty('--brand-100', themeColors[100]);
+                    root.style.setProperty('--brand-500', themeColors[500]);
+                    root.style.setProperty('--brand-600', themeColors[600]);
+                    root.style.setProperty('--brand-900', themeColors[900]);
+                }
+            }, [activeTheme]);
+
+            useEffect(() => {
+                document.body.style.backgroundColor = appBackgroundMode === 'dark' ? '#000000' : '#ffffff';
+                document.documentElement.style.backgroundColor = appBackgroundMode === 'dark' ? '#000000' : '#ffffff';
+            }, [appBackgroundMode]);
+
+            useEffect(() => {
+                setEbayItems(prevItems => prevItems.map(item => ({
+                    ...item,
+                    orderRef: (item.orderRef || item.groupRef || '').trim(),
+                    trackings: getEbayTrackingList(item),
+                    tracking: item.tracking || getEbayTrackingList(item)[0] || '',
+                    unitWeight: item.unitWeight ?? (item.weight && item.quantity ? (parseFloat(item.weight) / (parseInt(item.quantity) || 1)) : ''),
+                    weightTotal: item.weightTotal ?? item.weight ?? '',
+                    courierCostPerUnit: item.courierCostPerUnit ?? ''
+                })));
+            }, []);
+
+            useEffect(() => {
+                if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+                    if (navigator.serviceWorker.controller) {
+                        navigator.serviceWorker.getRegistrations().then(registrations => registrations.forEach(reg => reg.unregister())).catch(() => {});
+                    }
+                    navigator.serviceWorker.register('./sw.js?v=2').catch((error) => {
+                        console.warn('SW no registrado:', error);
+                    });
+                }
+            }, []);
+
+            const filteredProducts = useMemo(() => {
+                return products.filter(p => p.name.toLowerCase().includes(searchQuery.toLowerCase()));
+            }, [products, searchQuery]);
+
+            const getPeriodKey = (dateValue) => {
+                if (!dateValue) return new Date().toISOString().slice(0, 7);
+                return new Date(dateValue).toISOString().slice(0, 7);
+            };
+
+            const periodLabel = (periodKey) => {
+                const [year, month] = periodKey.split('-').map(Number);
+                return new Date(year, month - 1, 1).toLocaleDateString('es-DO', { month: 'long', year: 'numeric' });
+            };
+
+            const currentPeriodKey = new Date().toISOString().slice(0, 7);
+            const availablePeriods = useMemo(() => {
+                const periodSet = new Set([currentPeriodKey]);
+                salesHistory.forEach(sale => periodSet.add(getPeriodKey(sale.date)));
+                expenses.forEach(expense => periodSet.add(getPeriodKey(expense.date)));
+                ebayItems.forEach(item => periodSet.add(getPeriodKey(item.date)));
+                return Array.from(periodSet).sort((a, b) => b.localeCompare(a));
+            }, [salesHistory, expenses, ebayItems, currentPeriodKey]);
+
+            const getPeriodSummary = useCallback((periodKey) => {
+                const salesByPeriod = salesHistory.filter(sale => sale.status !== 'voided' && getPeriodKey(sale.date) === periodKey);
+                const expensesByPeriod = expenses.filter(expense => getPeriodKey(expense.date) === periodKey);
+                const ebayItemsByPeriod = ebayItems.filter(item => getPeriodKey(item.date) === periodKey);
+                const ingresosVentas = salesByPeriod.reduce((acc, sale) => acc + sale.total, 0);
+                const totalReembolsos = expensesByPeriod.filter(e => e.type === 'Reembolso').reduce((acc, e) => acc + e.amount, 0);
+                const gastosOperativos = expensesByPeriod.filter(e => e.type !== 'Reembolso').reduce((acc, e) => acc + e.amount, 0);
+                const costosEbay = ebayItemsByPeriod.reduce((acc, item) => acc + item.cost, 0);
+                const gananciaNeta = (ingresosVentas + totalReembolsos) - (costosEbay + gastosOperativos);
+                return {
+                    periodKey,
+                    salesByPeriod,
+                    expensesByPeriod,
+                    ebayItemsByPeriod,
+                    ingresosVentas,
+                    totalReembolsos,
+                    gastosOperativos,
+                    costosEbay,
+                    gananciaNeta
+                };
+            }, [salesHistory, expenses, ebayItems]);
+
+            const selectedPeriodSummary = useMemo(() => getPeriodSummary(dashboardPeriod), [getPeriodSummary, dashboardPeriod]);
+            const previousPeriodKey = availablePeriods[availablePeriods.indexOf(dashboardPeriod) + 1] || null;
+            const previousPeriodSummary = useMemo(
+                () => (previousPeriodKey ? getPeriodSummary(previousPeriodKey) : null),
+                [getPeriodSummary, previousPeriodKey]
+            );
+
+            useEffect(() => {
+                if (!availablePeriods.includes(dashboardPeriod)) {
+                    setDashboardPeriod(currentPeriodKey);
+                }
+            }, [availablePeriods, dashboardPeriod, setDashboardPeriod, currentPeriodKey]);
+
+            const subTotalVenta = cart.reduce((acc, item) => acc + (item.price * item.qty), 0);
+            const costoEnvio = parseFloat(shippingData.cost) || 0;
+            const descuentoVenta = parseFloat(saleDiscount) || 0;
+            const totalVenta = Math.max(subTotalVenta - descuentoVenta, 0);
+            const totalCobradoCliente = totalVenta + costoEnvio;
+            
+            // CÁLCULOS DEL DASHBOARD ERP
+            const salesByPeriod = selectedPeriodSummary.salesByPeriod;
+            const expensesByPeriod = selectedPeriodSummary.expensesByPeriod;
+            const ingresosVentas = selectedPeriodSummary.ingresosVentas;
+            const valorInventario = products.reduce((acc, prod) => acc + (prod.price * prod.stock), 0);
+            const totalReembolsos = selectedPeriodSummary.totalReembolsos;
+            const gastosOperativos = selectedPeriodSummary.gastosOperativos;
+            const ebayItemsByPeriod = selectedPeriodSummary.ebayItemsByPeriod;
+            const costosEbay = selectedPeriodSummary.costosEbay;
+            const gananciaNeta = (ingresosVentas + totalReembolsos) - (costosEbay + gastosOperativos);
+            const totalMesComparado = previousPeriodSummary ? previousPeriodSummary.gananciaNeta : null;
+            const comparacionGanancia = previousPeriodSummary ? gananciaNeta - previousPeriodSummary.gananciaNeta : null;
+            const comparacionPorcentaje = previousPeriodSummary && previousPeriodSummary.gananciaNeta !== 0
+                ? (comparacionGanancia / Math.abs(previousPeriodSummary.gananciaNeta)) * 100
+                : null;
+
+            const selectedCustomer = customers.find(c => c.id === parseInt(selectedCustomerId)) || customers[0];
+
+            const handleLogoUpload = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onloadend = () => setLogoUrl(reader.result);
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const addToCart = (product) => {
+                setCart(prev => {
+                    const existing = prev.find(item => item.id === product.id);
+                    if (existing) return prev.map(item => item.id === product.id ? { ...item, qty: item.qty + 1 } : item);
+                    return [...prev, { ...product, qty: 1 }];
+                });
+            };
+
+            const removeFromCart = (id) => setCart(prev => prev.filter(item => item.id !== id));
+
+            // ACTUALIZADO: PROCESAR VENTA SIN MÉTODO DE PAGO, INCLUYENDO ENVÍO
+            const processSale = () => {
+                if (cart.length === 0) return;
+
+                const currentInvoiceNumber = Math.floor(Math.random() * 900000) + 100000;
+                
+                const saleData = {
+                    id: currentInvoiceNumber,
+                    date: new Date().toISOString(),
+                    total: totalVenta,
+                    subTotal: subTotalVenta,
+                    discount: descuentoVenta,
+                    shippingCost: costoEnvio,
+                    customerPaidTotal: totalCobradoCliente,
+                    shippingLocation: shippingData.location || 'N/A',
+                    cashier: currentUser.name,
+                    customer: selectedCustomer.name,
+                    customerAddress: selectedCustomer.address,
+                    format: printFormat,
+                    documentType: printFormat === 'invoice' ? 'Factura' : 'Ticket',
+                    status: 'completed',
+                    items: [...cart]
+                };
+
+                setViewingInvoice(saleData);
+
+                setSalesHistory(prev => [saleData, ...prev]);
+                setProducts(prev => prev.map(p => {
+                    const inCart = cart.find(c => c.id === p.id);
+                    if (inCart) return { ...p, stock: p.stock - inCart.qty };
+                    return p;
+                }));
+                setCart([]);
+                setShippingData({ cost: '', location: '' });
+                setSaleDiscount('');
+                setSelectedCustomerId(1);
+            };
+
+            const handleVoidSale = (saleId) => {
+                if(!confirm(`¿Estás seguro de ANULAR la factura #${saleId}?\n\nEsta acción devolverá los productos al inventario.`)) return;
+
+                const saleToVoid = salesHistory.find(s => s.id === saleId);
+                if (!saleToVoid || saleToVoid.status === 'voided') return;
+
+                setProducts(prev => {
+                    let updated = [...prev];
+                    saleToVoid.items.forEach(item => {
+                        const idx = updated.findIndex(p => p.id === item.id);
+                        if (idx !== -1) {
+                            updated[idx] = { ...updated[idx], stock: updated[idx].stock + item.qty };
+                        }
+                    });
+                    return updated;
+                });
+
+                setSalesHistory(prev => prev.map(s => s.id === saleId ? { ...s, status: 'voided' } : s));
+                alert(`Factura #${saleId} anulada con éxito.`);
+            };
+
+            const handleAddOrEditCustomer = (e) => {
+                e.preventDefault();
+                if (!newCustomer.name) return;
+
+                if (editingCustomerId) {
+                    setCustomers(customers.map(c => c.id === editingCustomerId ? {
+                        ...c,
+                        name: newCustomer.name,
+                        phone: newCustomer.phone,
+                        address: newCustomer.address,
+                        creditLimit: parseFloat(newCustomer.creditLimit) || 0
+                    } : c));
+                    setEditingCustomerId(null);
+                } else {
+                    setCustomers([...customers, { 
+                        id: Date.now(), 
+                        name: newCustomer.name, 
+                        phone: newCustomer.phone, 
+                        address: newCustomer.address,
+                        creditLimit: parseFloat(newCustomer.creditLimit) || 0, 
+                        balance: 0 
+                    }]);
+                }
+                setNewCustomer({ name: '', phone: '', address: '', creditLimit: '' });
+            };
+
+            const triggerEditCustomer = (customer) => {
+                if (customer.id === 1) { alert("No puedes editar al 'Consumidor Final'."); return; }
+                setEditingCustomerId(customer.id);
+                setNewCustomer({ name: customer.name, phone: customer.phone || '', address: customer.address || '', creditLimit: customer.creditLimit || '' });
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
+
+            const cancelEditCustomer = () => { setEditingCustomerId(null); setNewCustomer({ name: '', phone: '', address: '', creditLimit: '' }); };
+
+            const deleteCustomer = (id) => {
+                if (id === 1) { alert("No puedes eliminar al 'Consumidor Final'."); return; }
+                const customerToDelete = customers.find(c => c.id === id);
+                if (customerToDelete && customerToDelete.balance > 0) { alert("No puedes eliminar un cliente que tiene deudas pendientes. Cobre el abono primero."); return; }
+                if(confirm("¿Estás seguro de eliminar este cliente?")) setCustomers(customers.filter(c => c.id !== id));
+            };
+
+            const handlePayDebt = (customer) => {
+                if (customer.balance <= 0) { alert("Este cliente no tiene deudas pendientes."); return; }
+                const amountStr = prompt(`El balance de ${customer.name} es RD$${customer.balance.toFixed(2)}.\n\nIngresa la cantidad que está abonando (pagando):`);
+                if (!amountStr) return;
+                const amount = parseFloat(amountStr);
+                if (isNaN(amount) || amount <= 0) { alert("Por favor, ingresa una cantidad válida."); return; }
+                if (amount > customer.balance) { alert("El abono no puede ser mayor a la deuda total."); return; }
+                
+                setCustomers(customers.map(c => c.id === customer.id ? { ...c, balance: c.balance - amount } : c));
+                alert(`Abono de RD$${amount.toFixed(2)} aplicado exitosamente. El nuevo balance es RD$${(customer.balance - amount).toFixed(2)}.`);
+            };
+
+            const handleAddOrEditProduct = (e) => {
+                e.preventDefault();
+                if (!newProduct.name || !newProduct.price || !newProduct.stock) return;
+                if (editingProductId) {
+                    setProducts(products.map(p => p.id === editingProductId ? {
+                        ...p,
+                        name: newProduct.name,
+                        price: parseFloat(newProduct.price),
+                        stock: parseInt(newProduct.stock),
+                        category: newProduct.category || 'General',
+                        source: newProduct.source || 'eBay',
+                        tracking: newProduct.tracking || '',
+                        weight: newProduct.weight || '',
+                        note: newProduct.note || '',
+                        courierStatus: newProduct.courierStatus || 'En almacén',
+                        orderRef: p.orderRef || '',
+                        trackings: p.trackings || [],
+                        weightTotal: p.weightTotal || '',
+                        unitWeight: p.unitWeight || '',
+                        courierCostPerUnit: p.courierCostPerUnit || '',
+                        ebaySourceId: p.ebaySourceId || ''
+                    } : p));
+                    setEditingProductId(null);
+                } else {
+                    setProducts([...products, {
+                        id: Date.now(),
+                        name: newProduct.name,
+                        price: parseFloat(newProduct.price),
+                        stock: parseInt(newProduct.stock),
+                        category: newProduct.category || 'General',
+                        source: newProduct.source || 'eBay',
+                        tracking: newProduct.tracking || '',
+                        weight: newProduct.weight || '',
+                        note: newProduct.note || '',
+                        courierStatus: newProduct.courierStatus || 'En almacén'
+                    }]);
+                }
+                setNewProduct({ name: '', price: '', stock: '', category: 'General', source: 'eBay', tracking: '', weight: '', note: '', courierStatus: 'En almacén' });
+            };
+
+            const triggerEditProduct = (prod) => {
+                setEditingProductId(prod.id);
+                setNewProduct({
+                    name: prod.name,
+                    price: prod.price,
+                    stock: prod.stock,
+                    category: prod.category || 'General',
+                    source: prod.source || 'eBay',
+                    tracking: prod.tracking || '',
+                    weight: prod.weight || '',
+                    note: prod.note || '',
+                    courierStatus: prod.courierStatus || 'En almacén'
+                });
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
+
+            const cancelEditProduct = () => { setEditingProductId(null); setNewProduct({ name: '', price: '', stock: '', category: 'General', source: 'eBay', tracking: '', weight: '', note: '', courierStatus: 'En almacén' }); };
+
+            const deleteProduct = (id) => { if(confirm("¿Estás seguro de eliminar el producto?")) setProducts(products.filter(p => p.id !== id)); };
+
+            const syncEbayItemToInventory = (ebayItem) => {
+                const trackings = getEbayTrackingList(ebayItem);
+                const quantity = parseInt(ebayItem.quantity) || 1;
+                const totalWeight = parseFloat(ebayItem.weightTotal ?? ebayItem.weight ?? 0) || 0;
+                const unitWeight = parseFloat(ebayItem.unitWeight ?? ((totalWeight && quantity > 0) ? (totalWeight / quantity) : 0)) || '';
+
+                setProducts(prevProducts => {
+                    const existingIndex = prevProducts.findIndex(product => {
+                        if (product.ebaySourceId === ebayItem.id) return true;
+                        if (trackings.length > 0 && product.tracking) return trackings.includes(product.tracking);
+                        return false;
+                    });
+                    const syncedProduct = {
+                        id: existingIndex !== -1 ? prevProducts[existingIndex].id : Date.now(),
+                        name: ebayItem.name,
+                        price: parseFloat(ebayItem.cost) || 0,
+                        stock: quantity,
+                        category: 'Ebay',
+                        source: ebayItem.platform || 'eBay',
+                        tracking: trackings[0] || ebayItem.tracking || '',
+                        trackings,
+                        orderRef: ebayItem.orderRef || ebayItem.groupRef || '',
+                        weight: unitWeight || prevProducts[existingIndex]?.weight || '',
+                        weightTotal: totalWeight || prevProducts[existingIndex]?.weightTotal || '',
+                        unitWeight: unitWeight || prevProducts[existingIndex]?.unitWeight || '',
+                        courierCostPerUnit: unitWeight ? unitWeight * courierRatePerPound : (prevProducts[existingIndex]?.courierCostPerUnit || ''),
+                        note: ebayItem.vendor ? `Vendedor: ${ebayItem.vendor}` : '',
+                        courierStatus: ebayItem.courierStatus || 'En Transito',
+                        ebaySourceId: ebayItem.id
+                    };
+
+                    if (existingIndex !== -1) {
+                        return prevProducts.map((product, index) => index === existingIndex ? { ...product, ...syncedProduct } : product);
+                    }
+
+                    return [syncedProduct, ...prevProducts];
+                });
+            };
+
+            const handleAddUser = (e) => {
+                e.preventDefault();
+                if (!newUser.name) return;
+                setUsers([...users, { id: Date.now(), name: newUser.name, role: newUser.role }]);
+                setNewUser({ name: '', role: 'Cajero' });
+            };
+
+            const deleteUser = (id) => {
+                if (id === currentUser.id) { alert("No puedes eliminar tu usuario activo."); return; }
+                if(confirm("¿Estás seguro de eliminar al empleado?")) setUsers(users.filter(u => u.id !== id));
+            };
+
+            const switchUser = (user) => { setCurrentUser(user); alert(`Sesión cambiada a: ${user.name}`); };
+
+            // NUEVO: MANEJO DE EBAY
+            const handleAddEbayItem = (e) => {
+                e.preventDefault();
+                const trackings = splitTrackingList(newEbayItem.tracking);
+                const existingItem = editingEbayItemId ? ebayItems.find(item => item.id === editingEbayItemId) : null;
+                const nextItem = {
+                    ...(existingItem || {}),
+                    platform: newEbayItem.platform,
+                    name: newEbayItem.name,
+                    orderRef: (newEbayItem.orderRef || existingItem?.orderRef || '').trim(),
+                    trackings,
+                    tracking: trackings[0] || '',
+                    vendor: newEbayItem.vendor,
+                    quantity: parseInt(newEbayItem.quantity) || 1,
+                    cost: parseFloat(newEbayItem.cost) || 0,
+                    courierStatus: existingItem ? (existingItem.courierStatus === 'Pendiente' ? 'En Transito' : existingItem.courierStatus) : 'En Transito',
+                    deliveredToCourier: !!newEbayItem.deliveredToCourier,
+                    date: existingItem?.date || new Date().toISOString().split('T')[0]
+                };
+                if (editingEbayItemId) {
+                    setEbayItems(ebayItems.map(item => item.id === editingEbayItemId ? nextItem : item));
+                } else {
+                    nextItem.id = Date.now();
+                    setEbayItems([nextItem, ...ebayItems]);
+                }
+                if (nextItem.courierStatus === 'Entregado') {
+                    syncEbayItemToInventory(nextItem);
+                }
+                setEditingEbayItemId(null);
+                setNewEbayItem({ platform: 'eBay', orderRef: '', name: '', tracking: '', vendor: '', quantity: 1, cost: '', courierStatus: 'En Transito', deliveredToCourier: false });
+            };
+
+            const triggerEditEbayItem = (item) => {
+                setEditingEbayItemId(item.id);
+                setNewEbayItem({
+                    platform: item.platform || 'eBay',
+                    orderRef: item.orderRef || item.groupRef || '',
+                    name: item.name || '',
+                    tracking: getEbayTrackingList(item).join('\n'),
+                    vendor: item.vendor || '',
+                    quantity: item.quantity || 1,
+                    cost: item.cost ?? '',
+                    courierStatus: item.courierStatus || 'En Transito',
+                    deliveredToCourier: !!item.deliveredToCourier
+                });
+            };
+
+            const cancelEditEbayItem = () => {
+                setEditingEbayItemId(null);
+                setNewEbayItem({ platform: 'eBay', orderRef: '', name: '', tracking: '', vendor: '', quantity: 1, cost: '', courierStatus: 'En Transito', deliveredToCourier: false });
+            };
+
+            const promptDeliveredPounds = (item) => {
+                const defaultWeight = item.weightTotal ?? item.weight ?? '';
+                const defaultValue = defaultWeight ? String(defaultWeight) : '';
+                const raw = window.prompt('Ingresa el peso total en libras de esta orden:', defaultValue);
+                if (raw === null) return null;
+                const pounds = parseFloat(raw);
+                if (!Number.isFinite(pounds) || pounds <= 0) {
+                    alert('Ingresa un peso valido en libras.');
+                    return null;
+                }
+                return pounds;
+            };
+
+            const updateEbayStatus = (id, newStatus) => {
+                const changedItem = ebayItems.find(item => item.id === id);
+                if (!changedItem) return;
+
+                let pounds = changedItem.weight || '';
+                if (newStatus === 'Entregado') {
+                    const promptedPounds = promptDeliveredPounds(changedItem);
+                    if (promptedPounds === null) return;
+                    pounds = promptedPounds;
+                }
+
+                const quantity = parseInt(changedItem.quantity) || 1;
+                const unitWeight = pounds ? pounds / quantity : '';
+                const nextItem = { ...changedItem, courierStatus: newStatus, weight: pounds, weightTotal: pounds, unitWeight };
+
+                setEbayItems(prevItems => prevItems.map(item => item.id === id ? nextItem : item));
+
+                setProducts(prevProducts => prevProducts.map(product => {
+                    const trackings = getEbayTrackingList(nextItem);
+                    const matchesProduct = product.ebaySourceId === nextItem.id || (trackings.length > 0 && product.tracking && trackings.includes(product.tracking));
+                    if (matchesProduct) {
+                        return {
+                            ...product,
+                            weight: newStatus === 'Entregado' ? unitWeight : (product.weight || ''),
+                            weightTotal: newStatus === 'Entregado' ? pounds : (product.weightTotal || ''),
+                            unitWeight: newStatus === 'Entregado' ? unitWeight : (product.unitWeight || ''),
+                            courierCostPerUnit: newStatus === 'Entregado' ? unitWeight * courierRatePerPound : (product.courierCostPerUnit || ''),
+                            courierStatus: newStatus
+                        };
+                    }
+                    return product;
+                }));
+
+                if (newStatus === 'Entregado') {
+                    syncEbayItemToInventory(nextItem);
+                }
+            };
+
+            const deleteEbayItem = (id) => { if(confirm("¿Eliminar este artículo del registro?")) setEbayItems(ebayItems.filter(e => e.id !== id)); };
+
+            // ACTUALIZADO: MANEJO DE GASTOS CON TIPOS Y VÍNCULOS
+            const handleAddExpense = (e) => {
+                e.preventDefault();
+                let descFinal = newExpense.description;
+                const pounds = parseFloat(newExpense.pounds) || 0;
+                const amount = newExpense.type === 'Pago Libras Courier'
+                    ? ((parseFloat(newExpense.amount) || 0) || (pounds * courierRatePerPound))
+                    : (parseFloat(newExpense.amount) || 0);
+
+                const selectedGroup = newExpense.ebayId
+                    ? purchaseGroups.find(group => group.key === newExpense.ebayId) || (() => {
+                        const legacyItem = ebayItems.find(item => String(item.id) === String(newExpense.ebayId));
+                        if (!legacyItem) return null;
+                        return {
+                            key: getEbayGroupKey(legacyItem),
+                            label: getEbayGroupLabel(legacyItem),
+                            items: [legacyItem],
+                            totalQty: parseInt(legacyItem.quantity) || 1
+                        };
+                    })()
+                    : null;
+
+                if (selectedGroup) {
+                    const relatedText = `${selectedGroup.label} x${selectedGroup.totalQty || 1}`;
+                    descFinal = descFinal ? `${descFinal} (${relatedText})` : relatedText;
+                }
+
+                if (newExpense.type === 'Pago Libras Courier' && pounds > 0) {
+                    const totalUnits = selectedGroup?.totalQty || 1;
+                    const unitWeight = pounds / totalUnits;
+                    const unitCourierCost = unitWeight * courierRatePerPound;
+                    descFinal += ` | Libras total: ${pounds.toFixed(2)} | Libras por unidad: ${unitWeight.toFixed(2)} | Tarifa: RD$${courierRatePerPound.toFixed(2)} | Costo por unidad: RD$${unitCourierCost.toFixed(2)}`;
+                }
+
+                if (newExpense.type === 'Pago Libras Courier' && selectedGroup && pounds > 0) {
+                    const totalUnits = selectedGroup.totalQty || 1;
+                    const unitWeight = pounds / totalUnits;
+                    selectedGroup.items.forEach(linkedCourierItem => {
+                        setProducts(prevProducts => prevProducts.map(product => {
+                            const trackingList = getEbayTrackingList(linkedCourierItem);
+                            if (product.ebaySourceId === linkedCourierItem.id || (trackingList.length > 0 && product.tracking && trackingList.includes(product.tracking))) {
+                                return {
+                                    ...product,
+                                    weight: unitWeight,
+                                    weightTotal: pounds,
+                                    unitWeight,
+                                    courierCostPerUnit: unitWeight * courierRatePerPound,
+                                    courierStatus: 'Entregado'
+                                };
+                            }
+                            return product;
+                        }));
+                    });
+                }
+
+                setExpenses([{
+                    id: Date.now(),
+                    type: newExpense.type,
+                    description: descFinal,
+                    amount,
+                    pounds,
+                    linkedEbayId: newExpense.ebayId || '',
+                    linkedPurchaseKey: newExpense.ebayId || '',
+                    date: newExpense.date
+                }, ...expenses]);
+                
+                setNewExpense({ type: 'Uber Transporte', description: '', amount: '', pounds: '', date: new Date().toISOString().split('T')[0], ebayId: '' });
+            };
+
+            const deleteExpense = (id) => { if(confirm("¿Estás seguro de eliminar este registro?")) setExpenses(expenses.filter(e => e.id !== id)); };
+
+            const currency = (value) => `RD$${Number(value || 0).toFixed(2)}`;
+
+            const buildInvoicePdfBlob = (invoice) => {
+                const jsPdfApi = window.jspdf || {};
+                const JsPDF = jsPdfApi.jsPDF;
+                if (!JsPDF) throw new Error('No se pudo cargar la librería de PDF.');
+
+                const doc = new JsPDF({ unit: 'mm', format: 'a4' });
+                const pageWidth = doc.internal.pageSize.getWidth();
+                const pageHeight = doc.internal.pageSize.getHeight();
+                const margin = 14;
+                const right = pageWidth - margin;
+                let y = 18;
+
+                const ensureSpace = (needed = 12) => {
+                    if (y + needed > pageHeight - 18) {
+                        doc.addPage();
+                        y = 18;
+                    }
+                };
+
+                doc.setFillColor(5, 5, 5);
+                doc.rect(0, 0, pageWidth, 18, 'F');
+                doc.setTextColor(99, 216, 79);
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(18);
+                doc.text(businessName, margin, 12);
+
+                doc.setTextColor(15, 23, 42);
+                doc.setFontSize(12);
+                y = 28;
+                doc.text(invoice.documentType === 'Ticket' ? 'TICKET' : 'FACTURA', right, y, { align: 'right' });
+                y += 8;
+                doc.setFontSize(10);
+                doc.text(`Factura #: ${invoice.id}`, right, y, { align: 'right' });
+                y += 5;
+                doc.text(`Fecha: ${new Date(invoice.date).toLocaleString('es-DO')}`, right, y, { align: 'right' });
+                y += 5;
+                doc.text(`Firma autorizada: ${ownerSignatureName}`, right, y, { align: 'right' });
+
+                y = 40;
+                doc.setFontSize(11);
+                doc.setFont('helvetica', 'bold');
+                doc.text('Facturado a:', margin, y);
+                doc.setFont('helvetica', 'normal');
+                const customerLines = doc.splitTextToSize(invoice.customer || 'Consumidor Final', 78);
+                doc.text(customerLines, margin + 24, y);
+                y += 6;
+                if (invoice.customerAddress && invoice.customerAddress !== 'N/A') {
+                    const addressLines = doc.splitTextToSize(invoice.customerAddress, 90);
+                    doc.text(addressLines, margin + 24, y);
+                    y += addressLines.length * 5;
+                }
+                const destinationLines = doc.splitTextToSize(`Destino: ${invoice.shippingLocation || 'N/A'}`, 62);
+                doc.text(destinationLines, right, 52, { align: 'right' });
+
+                y = Math.max(y, 56);
+
+                y += 8;
+                doc.setDrawColor(99, 216, 79);
+                doc.setLineWidth(0.4);
+                doc.line(margin, y, right, y);
+                y += 8;
+
+                doc.setFont('helvetica', 'bold');
+                doc.setFillColor(243, 255, 246);
+                doc.rect(margin, y, pageWidth - margin * 2, 8, 'F');
+                doc.text('Cant.', margin + 3, y + 5.5);
+                doc.text('Descripcion', margin + 22, y + 5.5);
+                doc.text('Unit.', right - 50, y + 5.5, { align: 'right' });
+                doc.text('Total', right, y + 5.5, { align: 'right' });
+                y += 10;
+                doc.setFont('helvetica', 'normal');
+
+                invoice.items.forEach((item) => {
+                    const desc = doc.splitTextToSize(item.name, 90);
+                    const rowHeight = Math.max(8, desc.length * 4.5);
+                    ensureSpace(rowHeight + 6);
+                    doc.text(String(item.qty), margin + 3, y);
+                    doc.text(desc, margin + 22, y);
+                    doc.text(currency(item.price), right - 50, y, { align: 'right' });
+                    doc.text(currency(item.price * item.qty), right, y, { align: 'right' });
+                    y += rowHeight;
+                });
+
+                y += 4;
+                doc.line(margin, y, right, y);
+                y += 8;
+                doc.text(`Subtotal artículos: ${currency(invoice.subTotal)}`, right, y, { align: 'right' });
+                y += 6;
+                doc.text(`Costo de envío: ${currency(invoice.shippingCost)}`, right, y, { align: 'right' });
+                y += 7;
+                doc.setFont('helvetica', 'bold');
+                doc.text(`TOTAL NETO: ${currency(invoice.total)}`, right, y, { align: 'right' });
+                y += 10;
+                doc.setFont('helvetica', 'normal');
+
+                const warrantyLines = doc.splitTextToSize(warrantyText, pageWidth - margin * 2);
+                doc.setFontSize(9);
+                doc.text(warrantyLines, margin, y);
+                y += warrantyLines.length * 4.2 + 6;
+                doc.setFontSize(10);
+                doc.text('Esta factura sirve como comprobante de su compra.', margin, y);
+                y += 5;
+                doc.text('Gracias por preferirnos.', margin, y);
+
+                const footerY = pageHeight - 28;
+                if (doc.setGState && doc.GState) {
+                    doc.saveGraphicsState();
+                    doc.setGState(new doc.GState({ opacity: 0.12 }));
+                    doc.setTextColor(99, 216, 79);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(30);
+                    doc.text('GOLOSO PERIFERS', pageWidth / 2, footerY, { align: 'center' });
+                    doc.restoreGraphicsState();
+                } else {
+                    doc.setTextColor(170, 235, 168);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(28);
+                    doc.text('GOLOSO PERIFERS', pageWidth / 2, footerY, { align: 'center' });
+                }
+                doc.setTextColor(15, 23, 42);
+                doc.setFontSize(10);
+                doc.text(`Firma: ${ownerSignatureName}`, pageWidth - margin, pageHeight - 14, { align: 'right' });
+
+                return doc.output('blob');
+            };
+
+            const downloadInvoicePdf = (invoice) => {
+                const blob = buildInvoicePdfBlob(invoice);
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                const docLabel = invoice.documentType === 'Ticket' ? 'Ticket' : 'Factura';
+                link.download = `${docLabel}_${invoice.id}.pdf`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            };
+
+            const shareInvoiceViaWhatsApp = async (invoice) => {
+                try {
+                    const blob = buildInvoicePdfBlob(invoice);
+                    const docLabel = invoice.documentType === 'Ticket' ? 'Ticket' : 'Factura';
+                    const file = new File([blob], `${docLabel}_${invoice.id}.pdf`, { type: 'application/pdf' });
+                    const message = `Te comparto la factura #${invoice.id} de ${businessName}.`;
+                    if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
+                        await navigator.share({
+                            files: [file],
+                            title: `Factura #${invoice.id}`,
+                            text: message
+                        });
+                        return;
+                    }
+                    downloadInvoicePdf(invoice);
+                    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+                } catch (error) {
+                    console.error(error);
+                    alert('No se pudo preparar el PDF para compartir.');
+                }
+            };
+
+            const exportMonthlySummaryPdf = () => {
+                const jsPdfApi = window.jspdf || {};
+                const JsPDF = jsPdfApi.jsPDF;
+                if (!JsPDF) {
+                    alert('No se pudo cargar la librería de PDF.');
+                    return;
+                }
+
+                const doc = new JsPDF({ unit: 'mm', format: 'a4' });
+                const pageWidth = doc.internal.pageSize.getWidth();
+                const margin = 14;
+                const right = pageWidth - margin;
+                let y = 18;
+                const periodName = periodLabel(dashboardPeriod);
+                const previousName = previousPeriodKey ? periodLabel(previousPeriodKey) : 'N/A';
+
+                doc.setFillColor(5, 5, 5);
+                doc.rect(0, 0, pageWidth, 18, 'F');
+                doc.setTextColor(99, 216, 79);
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(18);
+                doc.text(businessName, margin, 12);
+
+                doc.setTextColor(15, 23, 42);
+                doc.setFontSize(14);
+                doc.text('RESUMEN MENSUAL', right, 28, { align: 'right' });
+                doc.setFontSize(10);
+                doc.text(`Periodo: ${periodName}`, right, 34, { align: 'right' });
+                doc.text(`Generado: ${new Date().toLocaleString('es-DO')}`, right, 39, { align: 'right' });
+                doc.text(`Firma autorizada: ${ownerSignatureName}`, right, 44, { align: 'right' });
+
+                y = 54;
+                doc.setDrawColor(99, 216, 79);
+                doc.setLineWidth(0.4);
+                doc.line(margin, y, right, y);
+                y += 10;
+
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(20);
+                doc.text(`Ventas netas del mes: ${currency(gananciaNeta)}`, margin, y);
+                y += 10;
+                doc.setFontSize(11);
+                doc.setFont('helvetica', 'normal');
+                doc.text(`Ventas brutas: ${currency(ingresosVentas)}`, margin, y);
+                y += 6;
+                doc.text(`Reembolsos recibidos: ${currency(totalReembolsos)}`, margin, y);
+                y += 6;
+                doc.text(`Compras eBay: ${currency(costosEbay)}`, margin, y);
+                y += 6;
+                doc.text(`Gastos operativos: ${currency(gastosOperativos)}`, margin, y);
+                y += 8;
+
+                doc.setFont('helvetica', 'bold');
+                doc.text('Comparación con mes anterior', margin, y);
+                y += 6;
+                doc.setFont('helvetica', 'normal');
+                if (previousPeriodSummary) {
+                    doc.text(`Mes anterior (${previousName}): ${currency(previousPeriodSummary.gananciaNeta)}`, margin, y);
+                    y += 6;
+                    doc.text(`Diferencia: ${comparacionGanancia >= 0 ? '+' : '-'}${currency(Math.abs(comparacionGanancia))}`, margin, y);
+                    y += 6;
+                    doc.text(`Variación: ${comparacionPorcentaje === null ? 'N/A' : `${comparacionPorcentaje >= 0 ? '+' : ''}${comparacionPorcentaje.toFixed(1)}%`}`, margin, y);
+                } else {
+                    doc.text('Todavía no existe un mes anterior para comparar.', margin, y);
+                }
+
+                y += 10;
+                doc.setFont('helvetica', 'bold');
+                doc.text('Detalle del periodo', margin, y);
+                y += 8;
+                doc.setFont('helvetica', 'normal');
+
+                const recentSales = salesByPeriod.slice(0, 8);
+                if (recentSales.length === 0) {
+                    doc.text('No hay ventas registradas en este periodo.', margin, y);
+                    y += 6;
+                } else {
+                    recentSales.forEach((sale, index) => {
+                        if (y > 270) {
+                            doc.addPage();
+                            y = 18;
+                        }
+                        const saleText = `${index + 1}. #${sale.id} - ${sale.customer} - ${currency(sale.total)} - ${new Date(sale.date).toLocaleDateString('es-DO')}`;
+                        const lines = doc.splitTextToSize(saleText, pageWidth - margin * 2);
+                        doc.text(lines, margin, y);
+                        y += lines.length * 5;
+                    });
+                }
+
+                doc.setTextColor(99, 216, 79);
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(26);
+                doc.text('GOLOSO PERIFERS', pageWidth / 2, 285, { align: 'center' });
+
+                doc.save(`Resumen_${dashboardPeriod}.pdf`);
+            };
+
+            // ACTUALIZADO: PLANTILLA DE FACTURA CON ENVÍO Y GARANTÍA
+            const InvoiceTemplate = ({ invoice }) => {
+                if (!invoice) return null;
+                
+                if (invoice.format === 'invoice') {
+                    return (
+                        <div className="format-invoice bg-white mx-auto shadow-sm" style={{minHeight: '297mm'}}>
+                            <div className="invoice-header">
+                                <div style={{display: 'flex', alignItems: 'center', gap: '20px'}}>
+                                    {logoUrl && <img src={logoUrl} alt="Logo" style={{maxHeight: '80px', borderRadius: '8px'}} />}
+                                    <div>
+                                        <h1 style={{fontSize: '32px', fontWeight: '900', margin: '0', color: '#0f172a', textTransform: 'uppercase'}}>{businessName}</h1>
+                                        <p style={{margin: '5px 0', color: '#475569', fontSize: '14px'}}><strong>Sede:</strong> {businessAddress}</p>
+                                        <p style={{margin: '5px 0', color: '#475569', fontSize: '14px'}}>RNC: 000-0000000-0</p>
+                                    </div>
+                                </div>
+                                <div style={{textAlign: 'right'}}>
+                                    <h2 style={{fontSize: '36px', margin: '0', color: '#0f172a', fontWeight: 'bold'}}>FACTURA</h2>
+                                    <div style={{marginTop: '15px', color: '#334155', fontSize: '14px'}}>
+                                        <p style={{margin: '5px 0'}}><strong>Factura #:</strong> {invoice.id}</p>
+                                        <p style={{margin: '5px 0'}}><strong>Fecha:</strong> {new Date(invoice.date).toLocaleDateString('es-DO')} {new Date(invoice.date).toLocaleTimeString('es-DO')}</p>
+                                        <p style={{margin: '5px 0'}}><strong>Autorizado por:</strong> {ownerSignatureName}</p>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div style={{marginBottom: '30px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end'}}>
+                                <div>
+                                    <p style={{margin: '0', fontSize: '16px', fontWeight: 'bold'}}>Facturado a:</p>
+                                    <p style={{margin: '5px 0 2px 0', fontSize: '18px', color: '#0f172a'}}>{invoice.customer}</p>
+                                    {invoice.customerAddress && invoice.customerAddress !== 'N/A' && (
+                                        <p style={{margin: '0', fontSize: '14px', color: '#475569'}}>{invoice.customerAddress}</p>
+                                    )}
+                                </div>
+                                <div>
+                                    <p style={{margin: '0', fontSize: '14px'}}><strong>Destino:</strong> <span style={{fontWeight: 'bold'}}>{invoice.shippingLocation}</span></p>
+                                </div>
+                            </div>
+                            
+                            <table className="invoice-table">
+                                <thead>
+                                    <tr>
+                                        <th style={{width: '10%'}}>CANT</th>
+                                        <th style={{width: '50%'}}>DESCRIPCIÓN</th>
+                                        <th style={{width: '20%', textAlign: 'right'}}>PRECIO UNIT.</th>
+                                        <th style={{width: '20%', textAlign: 'right'}}>TOTAL</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {invoice.items.map(item => (
+                                        <tr key={item.id}>
+                                            <td style={{textAlign: 'center'}}>{item.qty}</td>
+                                            <td>{item.name}</td>
+                                            <td style={{textAlign: 'right'}}>RD$ {item.price.toFixed(2)}</td>
+                                            <td style={{textAlign: 'right'}}>RD$ {(item.price * item.qty).toFixed(2)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            <div className="invoice-totals">
+                                <div><span>Subtotal Artículos:</span><span>RD$ {invoice.subTotal.toFixed(2)}</span></div>
+                                <div><span>Descuento:</span><span>-RD$ {(invoice.discount || 0).toFixed(2)}</span></div>
+                                <div><span>Total Productos:</span><span>RD$ {invoice.total.toFixed(2)}</span></div>
+                                <div><span>Costo de Envío:</span><span>RD$ {invoice.shippingCost.toFixed(2)}</span></div>
+                                <div><span>Total Cobrado:</span><span>RD$ {(invoice.customerPaidTotal ?? (invoice.total + invoice.shippingCost)).toFixed(2)}</span></div>
+                            </div>
+                            <div style={{clear: 'both', marginTop: '60px', paddingTop: '20px', borderTop: '1px solid #cbd5e1', textAlign: 'center', color: '#64748b', fontSize: '14px'}}>
+                                <p style={{fontWeight: 'bold', color: '#0f172a'}}>{warrantyText}</p>
+                                <p>Esta factura sirve como comprobante de su compra.</p>
+                                <p>¡Gracias por preferirnos!</p>
+                                <p style={{marginTop: '16px', color: '#63d84f', fontSize: '28px', fontWeight: 900, letterSpacing: '2px', opacity: 0.18}}>GOLOSO PERIFERS</p>
+                                <p style={{margin: '6px 0 0 0', fontWeight: 'bold', color: '#0f172a'}}>Firma: {ownerSignatureName}</p>
+                            </div>
+                        </div>
+                    );
+                } else {
+                    return (
+                        <div className="format-ticket bg-white mx-auto shadow-sm" style={{minHeight: '100mm'}}>
+                            <div style={{textAlign: 'center', marginBottom: '10px'}}>
+                                {logoUrl && <img src={logoUrl} alt="Logo" style={{maxHeight: '40px', margin: '0 auto 5px auto'}} />}
+                                <h2 style={{margin: '0', fontSize: '18px', fontWeight: 'bold'}}>{businessName}</h2>
+                                <p style={{margin: '2px 0'}}>{businessAddress}</p>
+                                <p style={{margin: '2px 0'}}>RNC: 000-0000000-0</p>
+                                
+                                <p style={{margin: '10px 0 2px 0', fontSize:'14px'}}><strong>TICKET #{invoice.id}</strong></p>
+                                <p style={{margin: '2px 0'}}>{new Date(invoice.date).toLocaleString('es-DO')}</p>
+                                <p style={{margin: '2px 0'}}>Autorizado por: {ownerSignatureName}</p>
+                                <p style={{margin: '2px 0'}}>Cliente: {invoice.customer}</p>
+                                <p style={{margin: '2px 0'}}>Destino: {invoice.shippingLocation}</p>
+                            </div>
+                            
+                            <div className="dashed-line"></div>
+                            
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Cant</th>
+                                        <th>Desc</th>
+                                        <th style={{textAlign: 'right'}}>Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {invoice.items.map(item => (
+                                        <tr key={item.id}>
+                                            <td style={{verticalAlign: 'top'}}>{item.qty}</td>
+                                            <td style={{paddingRight: '5px'}}>{item.name}</td>
+                                            <td style={{textAlign: 'right', verticalAlign: 'top'}}>{(item.price * item.qty).toFixed(2)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+
+                            <div className="dashed-line"></div>
+
+                            <div style={{display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginTop: '5px'}}>
+                                <span>Subtotal:</span>
+                                <span>RD${invoice.subTotal.toFixed(2)}</span>
+                            </div>
+                            <div style={{display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginTop: '2px'}}>
+                                <span>Descuento:</span>
+                                <span>-RD${(invoice.discount || 0).toFixed(2)}</span>
+                            </div>
+                            <div style={{display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginTop: '2px'}}>
+                                <span>Total productos:</span>
+                                <span>RD${invoice.total.toFixed(2)}</span>
+                            </div>
+                            <div style={{display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginTop: '2px'}}>
+                                <span>Envío cobrado aparte:</span>
+                                <span>RD${invoice.shippingCost.toFixed(2)}</span>
+                            </div>
+
+                            <div className="dashed-line"></div>
+
+                            <div style={{display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: '16px', marginTop: '5px'}}>
+                                <span>TOTAL PAGADO:</span>
+                                <span>RD${(invoice.customerPaidTotal ?? (invoice.total + invoice.shippingCost)).toFixed(2)}</span>
+                            </div>
+
+                            <div style={{textAlign: 'center', marginTop: '20px', fontSize: '11px'}}>
+                                <p style={{margin: '2px 0', fontWeight: 'bold'}}>{ticketWarrantyText}</p>
+                                <p style={{margin: '5px 0'}}>¡Gracias por preferirnos!</p>
+                                <p style={{marginTop: '10px', color: '#63d84f', fontSize: '20px', fontWeight: 900, letterSpacing: '1px', opacity: 0.18}}>GOLOSO PERIFERS</p>
+                                <p style={{margin: '4px 0 0 0', fontWeight: 'bold'}}>Firma: {ownerSignatureName}</p>
+                            </div>
+                        </div>
+                    );
+                }
+            };
+
+            return (
+                <>
+                    <div id="main-app" className={`flex h-screen w-full ${appBackgroundMode === 'dark' ? 'bg-black' : 'bg-brand-50'}`}>
+                        {/* NAV LATERAL */}
+                        <aside className="hidden lg:flex w-20 lg:w-64 bg-black text-slate-300 flex-col transition-all z-20 shadow-xl">
+                            <div className="h-20 flex items-center justify-center lg:justify-start lg:px-6 border-b border-slate-800">
+                                <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center text-brand-600 font-bold shadow-lg overflow-hidden shrink-0">
+                                    {logoUrl ? (
+                                        <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
+                                    ) : (
+                                        businessName.charAt(0).toUpperCase()
+                                    )}
+                                </div>
+                                <span className="hidden lg:block ml-3 font-bold text-white text-lg tracking-wide truncate pr-2">{businessName}</span>
+                            </div>
+
+                            <nav className="flex-1 py-6 space-y-2 px-3 overflow-y-auto">
+                                <button onClick={() => setActiveView('dashboard')} className={`w-full flex items-center justify-center lg:justify-start px-4 py-3 rounded-xl transition-all ${activeView === 'dashboard' ? 'bg-brand-500 text-white shadow-lg' : 'hover:bg-slate-800 hover:text-white'}`}>
+                                    <Icons.LayoutDashboard /> <span className="hidden lg:block ml-3 font-medium">Dashboard/ERP</span>
+                                </button>
+                                <button onClick={() => setActiveView('pos')} className={`w-full flex items-center justify-center lg:justify-start px-4 py-3 rounded-xl transition-all ${activeView === 'pos' ? 'bg-brand-500 text-white shadow-lg' : 'hover:bg-slate-800 hover:text-white'}`}>
+                                    <Icons.ShoppingCart /> <span className="hidden lg:block ml-3 font-medium">Caja POS</span>
+                                </button>
+                                <button onClick={() => setActiveView('ebay')} className={`w-full flex items-center justify-center lg:justify-start px-4 py-3 rounded-xl transition-all ${activeView === 'ebay' ? 'bg-brand-500 text-white shadow-lg' : 'hover:bg-slate-800 hover:text-white'}`}>
+                                    <Icons.Globe /> <span className="hidden lg:block ml-3 font-medium">Compras y Courier</span>
+                                </button>
+                                <button onClick={() => setActiveView('inventory')} className={`w-full flex items-center justify-center lg:justify-start px-4 py-3 rounded-xl transition-all ${activeView === 'inventory' ? 'bg-brand-500 text-white shadow-lg' : 'hover:bg-slate-800 hover:text-white'}`}>
+                                    <Icons.Package /> <span className="hidden lg:block ml-3 font-medium">Inventario Local</span>
+                                </button>
+                                
+                                {/* ACTUALIZADO BOTÓN DE GASTOS */}
+                                <button onClick={() => setActiveView('expenses')} className={`w-full flex items-center justify-center lg:justify-start px-4 py-3 rounded-xl transition-all ${activeView === 'expenses' ? 'bg-brand-500 text-white shadow-lg' : 'hover:bg-slate-800 hover:text-white'}`}>
+                                    <Icons.Receipt /> <span className="hidden lg:block ml-3 font-medium">Gastos / Reembolsos</span>
+                                </button>
+                                <button onClick={() => setActiveView('settings')} className={`w-full flex items-center justify-center lg:justify-start px-4 py-3 rounded-xl transition-all ${activeView === 'settings' ? 'bg-brand-500 text-white shadow-lg' : 'hover:bg-slate-800 hover:text-white'}`}>
+                                    <Icons.Settings /> <span className="hidden lg:block ml-3 font-medium">Configuración</span>
+                                </button>
+                            </nav>
+                            
+                            <div className="p-4 border-t border-slate-800 bg-slate-900/60">
+                                <div className="flex items-center justify-center lg:justify-start">
+                                    <div className="w-10 h-10 rounded-full bg-brand-600 flex items-center justify-center text-white shrink-0 shadow-md"><Icons.User /></div>
+                                    <div className="hidden lg:block ml-3">
+                                        <p className="text-sm font-bold text-white truncate w-40">{currentUser.name}</p>
+                                        <p className="text-xs text-brand-400 font-medium">Esteven Rodriguez</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </aside>
+
+                        <main className="flex-1 flex flex-col h-screen overflow-hidden relative pb-20 lg:pb-0">
+                            <div className="lg:hidden sticky top-0 z-40 bg-black text-white px-4 py-3 flex items-center justify-between">
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center text-brand-600 font-bold overflow-hidden shrink-0">
+                                        {logoUrl ? <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" /> : businessName.charAt(0).toUpperCase()}
+                                    </div>
+                                    <div className="min-w-0">
+                                        <p className="text-xs text-slate-400">GOLOSO PERIFERS</p>
+                                        <h2 className="font-black truncate">{viewLabels[activeView] || 'Sistema'}</h2>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveView('settings')}
+                                    className="rounded-xl bg-brand-600 px-3 py-2 text-sm font-semibold text-white"
+                                >
+                                    Ajustes
+                                </button>
+                            </div>
+                            
+                            {viewingInvoice && (
+                                <div className="absolute inset-0 bg-slate-900/80 z-50 flex flex-col items-center justify-center p-4">
+                                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl flex flex-col max-h-[95vh] overflow-hidden">
+                                        <div className="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
+                                            <h3 className="font-bold text-lg text-slate-800 flex items-center"><Icons.Eye /> <span className="ml-2">Factura de Compra</span></h3>
+                                            <button onClick={() => setViewingInvoice(null)} className="text-slate-500 hover:text-red-500 transition-colors">Cerrar</button>
+                                        </div>
+                                        <div className="p-6 overflow-y-auto bg-slate-200 flex-1 flex justify-center">
+                                            <InvoiceTemplate invoice={viewingInvoice} />
+                                        </div>
+                                        <div className="p-4 border-t border-slate-200 flex justify-end gap-3 bg-slate-50">
+                                            <button onClick={() => setViewingInvoice(null)} className="px-6 py-2 bg-slate-300 text-slate-700 rounded-lg font-bold hover:bg-slate-400 transition-colors">
+                                                Cerrar (No Imprimir)
+                                            </button>
+                                            <button onClick={() => downloadInvoicePdf(viewingInvoice)} className="px-6 py-2 bg-slate-900 text-white rounded-lg font-bold flex items-center hover:bg-black transition-colors shadow-lg">
+                                                <Icons.Printer /> <span className="ml-2">PDF</span>
+                                            </button>
+                                            <button onClick={() => shareInvoiceViaWhatsApp(viewingInvoice)} className="px-6 py-2 bg-brand-600 text-white rounded-lg font-bold flex items-center hover:bg-brand-700 transition-colors shadow-lg">
+                                                <Icons.Printer /> <span className="ml-2">WhatsApp PDF</span>
+                                            </button>
+                                            <button onClick={() => window.print()} className="px-6 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg font-bold flex items-center hover:bg-slate-100 transition-colors shadow-sm">
+                                                <Icons.Printer /> <span className="ml-2">Imprimir Documento</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {activeView === 'pos' && (
+                                <div className="flex flex-1 overflow-hidden">
+                                    <div className="flex-1 flex flex-col p-6 overflow-hidden">
+                                        <div className="flex justify-between items-center mb-6">
+                                            <h1 className="text-2xl font-bold text-slate-800">Terminal POS</h1>
+                                            <div className="relative w-96">
+                                                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400"><Icons.Search /></div>
+                                                <input type="text" placeholder="Buscar producto..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none" />
+                                            </div>
+                                        </div>
+                                        <div className="flex-1 overflow-y-auto pr-2 pb-6">
+                                            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+                                                {filteredProducts.map(prod => (
+                                                    <button key={prod.id} onClick={() => addToCart(prod)} disabled={prod.stock === 0} className={`bg-white p-5 rounded-2xl border text-left flex flex-col h-40 transition-all ${prod.stock === 0 ? 'border-red-200 bg-red-50 opacity-60' : 'border-slate-200 hover:border-brand-500 hover:-translate-y-1'}`}>
+                                                        <span className="text-xs font-semibold text-slate-400 uppercase mb-2">{prod.category}</span>
+                                                        <span className="font-bold text-slate-700 leading-tight flex-1">{prod.name}</span>
+                                                        <div className="flex justify-between items-end w-full mt-2">
+                                                            <span className="text-brand-600 font-black text-lg">RD${prod.price.toFixed(2)}</span>
+                                                            <span className={`text-xs font-medium px-2 py-1 rounded-md ${prod.stock > 10 ? 'bg-slate-100 text-slate-500' : 'bg-red-100 text-red-600'}`}>Stock: {prod.stock}</span>
+                                                        </div>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="w-96 bg-white border-l border-slate-200 shadow-2xl flex flex-col z-10">
+                                        <div className="p-4 border-b border-slate-100 bg-brand-50">
+                                            <label className="block text-xs font-bold text-brand-900 mb-2 uppercase">Asignar a Cliente:</label>
+                                            <select 
+                                                value={selectedCustomerId} 
+                                                onChange={(e) => setSelectedCustomerId(e.target.value)}
+                                                className="w-full p-2 border border-slate-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-brand-500 font-medium"
+                                            >
+                                                {customers.map(c => (
+                                                    <option key={c.id} value={c.id}>{c.name}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        
+                                        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                                            {cart.map(item => (
+                                                <div key={item.id} className="flex justify-between items-center p-3 bg-white border border-slate-100 rounded-xl shadow-sm hover:border-brand-200">
+                                                    <div className="flex-1 pr-3">
+                                                        <p className="text-sm font-bold text-slate-700">{item.name}</p>
+                                                        <p className="text-xs text-slate-500">RD${item.price.toFixed(2)} x {item.qty}</p>
+                                                    </div>
+                                                    <div className="flex items-center space-x-4">
+                                                        <p className="font-black text-slate-800">RD${(item.price * item.qty).toFixed(2)}</p>
+                                                        <button onClick={() => removeFromCart(item.id)} className="text-slate-300 hover:text-red-500"><Icons.Trash /></button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+
+                                        <div className="p-6 border-t border-slate-200 bg-slate-50 space-y-3">
+                                            
+                                            {/* NUEVO: CAMPOS DE ENVÍO */}
+                                            <div className="flex gap-2">
+                                                <input type="text" placeholder="Ubicación Destino..." value={shippingData.location} onChange={e=>setShippingData({...shippingData, location: e.target.value})} className="w-2/3 p-2 border border-slate-300 rounded outline-none text-sm focus:border-brand-500" />
+                                                <input type="number" placeholder="Costo Envío" value={shippingData.cost} onChange={e=>setShippingData({...shippingData, cost: e.target.value})} className="w-1/3 p-2 border border-slate-300 rounded outline-none text-sm focus:border-brand-500" />
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <input type="number" min="0" step="0.01" placeholder="Descuento al cliente" value={saleDiscount} onChange={e=>setSaleDiscount(e.target.value)} className="w-full p-2 border border-slate-300 rounded outline-none text-sm focus:border-brand-500" />
+                                            </div>
+
+                                            <div className="flex items-center justify-between mt-2 bg-white p-2 rounded-lg border border-slate-200 shadow-sm">
+                                                <span className="text-xs font-bold text-slate-500 uppercase ml-2">Formato:</span>
+                                                <div className="flex bg-slate-100 p-1 rounded-md">
+                                                    <button onClick={() => setPrintFormat('ticket')} className={`px-3 py-1 rounded text-sm font-medium transition-all ${printFormat === 'ticket' ? 'bg-white shadow-sm text-brand-600' : 'text-slate-500'}`}>🧾 Pequeña</button>
+                                                    <button onClick={() => setPrintFormat('invoice')} className={`px-3 py-1 rounded text-sm font-medium transition-all ${printFormat === 'invoice' ? 'bg-white shadow-sm text-brand-600' : 'text-slate-500'}`}>📄 Grande</button>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex justify-between items-end mb-4 pt-2">
+                                                <span className="text-slate-800 font-bold text-lg">Total General</span>
+                                                <span className="text-3xl font-black text-brand-600">RD${(totalVenta).toFixed(2)}</span>
+                                            </div>
+                                            
+                                            {/* BOTÓN ÚNICO DE REGISTRO (SIN MÉTODO DE PAGO) */}
+                                            <button onClick={processSale} disabled={cart.length === 0} className={`w-full py-3 rounded-xl font-bold transition-all ${cart.length === 0 ? 'bg-slate-300 text-slate-500' : 'bg-brand-500 text-white hover:bg-brand-600 shadow-lg'}`}>Registrar Venta Despachada</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* NUEVA VISTA: LOG?STICA EBAY */}
+                            {activeView === 'ebay' && (
+                                <div className="p-8 overflow-y-auto flex-1">
+                                    <h1 className="text-3xl font-bold text-slate-800 mb-6">Logística y Compras</h1>
+                                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-brand-500 border-t-4 mb-8">
+                                        <h2 className="text-lg font-bold text-slate-800 mb-4">{editingEbayItemId ? 'Editar Compra' : 'Registrar Nueva Compra'}</h2>
+                                        <form noValidate onSubmit={handleAddEbayItem} className="grid grid-cols-1 md:grid-cols-6 gap-4 items-end">
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Plataforma</label>
+                                                <select required value={newEbayItem.platform} onChange={e=>setNewEbayItem({...newEbayItem, platform: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500 bg-white">
+                                                    {purchasePlatforms.map(platform => <option key={platform} value={platform}>{platform}</option>)}
+                                                </select>
+                                            </div>
+                                            <div className="md:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Artículo / Referencia</label>
+                                                <input type="text" required value={newEbayItem.name} onChange={e=>setNewEbayItem({...newEbayItem, name: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Vendedor</label>
+                                                <input type="text" required value={newEbayItem.vendor} onChange={e=>setNewEbayItem({...newEbayItem, vendor: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Orden / Grupo <span className="text-slate-400">(opcional)</span></label>
+                                                <input type="text" value={newEbayItem.orderRef || ''} onChange={e=>setNewEbayItem({...newEbayItem, orderRef: e.target.value})} placeholder="Ej. ORD-1024" className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Costo Original RD$</label>
+                                                <input type="number" step="0.01" required value={newEbayItem.cost} onChange={e=>setNewEbayItem({...newEbayItem, cost: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Cantidad</label>
+                                                <input type="number" min="1" step="1" required value={newEbayItem.quantity} onChange={e=>setNewEbayItem({...newEbayItem, quantity: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Tracking(s) <span className="text-slate-400">(opcional, separados por coma o salto de línea)</span></label>
+                                                <textarea rows="2" value={newEbayItem.tracking} onChange={e=>setNewEbayItem({...newEbayItem, tracking: e.target.value})} placeholder="TRK1, TRK2, TRK3" className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500 resize-none" />
+                                            </div>
+                                            <div className="md:col-span-6 flex justify-end gap-2">
+                                                {editingEbayItemId && <button type="button" onClick={cancelEditEbayItem} className="w-full md:w-auto bg-slate-200 text-slate-700 px-4 py-2 rounded-lg font-bold hover:bg-slate-300">Cancelar</button>}
+                                                <button type="submit" className="w-full md:w-auto bg-brand-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-brand-700">{editingEbayItemId ? 'Actualizar compra' : 'Guardar'}</button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                                        <div className="overflow-x-auto">
+                                        <table className="min-w-[1200px] w-full text-left border-collapse">
+                                            <thead className="bg-slate-50 text-sm text-slate-500">
+                                                <tr><th className="p-4">Plataforma</th><th className="p-4">Orden</th><th className="p-4">Artículo</th><th className="p-4">Vendedor</th><th className="p-4">Tracking(s)</th><th className="p-4">Cantidad</th><th className="p-4">Inversión</th><th className="p-4">Estado Entrega</th><th className="p-4 text-center">Acciones</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {ebayItems.length === 0 ? (
+                                                    <tr><td colSpan="9" className="p-8 text-center text-slate-500">No hay compras registradas.</td></tr>
+                                                ) : (
+                                                    ebayItems.map(item => (
+                                                        <tr key={item.id} className="border-t border-slate-50 hover:bg-slate-50">
+                                                            <td className="p-4 font-semibold text-slate-600">{item.platform || 'eBay'}</td>
+                                                            <td className="p-4 text-sm text-slate-600">{item.orderRef || '-'}</td>
+                                                            <td className="p-4 font-bold text-slate-700">{item.name}</td>
+                                                            <td className="p-4 text-sm text-slate-600">{item.vendor}</td>
+                                                            <td className="p-4 font-mono text-sm text-blue-600" title={(getEbayTrackingList(item).join(' | ')) || 'Sin tracking'}>{getEbayTrackingList(item).length > 0 ? `${getEbayTrackingList(item)[0]}${getEbayTrackingList(item).length > 1 ? ` +${getEbayTrackingList(item).length - 1}` : ''}` : '-'}</td>
+                                                            <td className="p-4 font-bold text-slate-700">{item.quantity || 1}</td>
+                                                            <td className="p-4 font-bold text-red-500">RD${item.cost.toFixed(2)}</td>
+                                                            <td className="p-4">
+                                                                <div className="inline-flex rounded-lg overflow-hidden border border-slate-200">
+                                                                    {courierStates.map((state, index) => (
+                                                                        <button
+                                                                            key={state}
+                                                                            type="button"
+                                                                            onClick={() => updateEbayStatus(item.id, state)}
+                                                                            className={`px-3 py-1 text-xs font-bold transition-colors ${item.courierStatus === state ? 'bg-brand-500 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'} ${index !== courierStates.length - 1 ? 'border-r border-slate-200' : ''}`}
+                                                                        >
+                                                                            {state}
+                                                                        </button>
+                                                                    ))}
+                                                                </div>
+                                                            </td>
+                                                            <td className="p-4 text-center">
+                                                                <div className="flex justify-center gap-2">
+                                                                    <button onClick={() => triggerEditEbayItem(item)} className="px-3 py-2 text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors" title="Editar compra">{item.tracking || item.orderRef ? 'Editar compra' : 'Agregar compra'}</button>
+                                                                    <button type="button" onClick={() => deleteEbayItem(item.id)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded" title="Eliminar"><Icons.Trash /></button>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    ))
+                                                )}
+                                            </tbody>
+                                        </table>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {false && (
+                                <div className="p-8 overflow-y-auto flex-1">
+                                    <h1 className="text-3xl font-bold text-slate-800 mb-6">Gesti?n de Clientes y Cr?ditos</h1>
+                                    <div className={`bg-white p-6 rounded-2xl shadow-sm border border-slate-100 mb-8 border-t-4 ${editingCustomerId ? 'border-t-blue-500 bg-blue-50/10' : 'border-t-brand-500'}`}>
+                                        <h2 className="text-lg font-bold text-slate-800 mb-4">{editingCustomerId ? '✏️ Editando Cliente' : 'Registrar Nuevo Cliente'}</h2>
+                                        <form onSubmit={handleAddOrEditCustomer} className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Nombre Completo</label>
+                                                <input type="text" required value={newCustomer.name} onChange={e => setNewCustomer({...newCustomer, name: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Tel?fono</label>
+                                                <input type="text" value={newCustomer.phone} onChange={e => setNewCustomer({...newCustomer, phone: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Dirección</label>
+                                                <input type="text" value={newCustomer.address} onChange={e => setNewCustomer({...newCustomer, address: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Límite Crédito (RD$)</label>
+                                                <input type="number" min="0" required value={newCustomer.creditLimit} onChange={e => setNewCustomer({...newCustomer, creditLimit: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-5 flex justify-end mt-2 gap-2">
+                                                {editingCustomerId && <button type="button" onClick={cancelEditCustomer} className="bg-slate-200 text-slate-700 px-6 py-2 rounded-lg font-bold hover:bg-slate-300">Cancelar</button>}
+                                                <button type="submit" className={`text-white px-6 py-2 rounded-lg font-bold ${editingCustomerId ? 'bg-blue-600 hover:bg-blue-700' : 'bg-brand-600 hover:bg-brand-700'}`}>{editingCustomerId ? 'Guardar Cambios' : 'Guardar Cliente'}</button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                                        <table className="w-full text-left border-collapse">
+                                            <thead>
+                                                <tr className="bg-slate-50 text-sm text-slate-500"><th className="p-4">Cliente</th><th className="p-4">Dirección</th><th className="p-4">L?mite</th><th className="p-4 text-right">Balance Adeudado</th><th className="p-4 text-center">Acciones</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {customers.map(c => (
+                                                    <tr key={c.id} className="border-t border-slate-50 hover:bg-slate-50">
+                                                        <td className="p-4 font-bold text-slate-700">{c.name} {c.id === 1 && <span className="text-xs bg-brand-100 text-brand-700 px-2 py-1 rounded-full ml-2">Default</span>}</td>
+                                                        <td className="p-4 text-slate-600 text-sm">{c.address || '-'}</td>
+                                                        <td className="p-4 text-slate-600">RD$ {c.creditLimit.toFixed(2)}</td>
+                                                        <td className="p-4 text-right"><span className={`font-black ${c.balance > 0 ? 'text-red-500' : 'text-brand-600'}`}>RD$ {c.balance.toFixed(2)}</span></td>
+                                                        <td className="p-4 text-center flex justify-center space-x-2">
+                                                            {c.id !== 1 && c.balance > 0 && <button onClick={() => handlePayDebt(c)} className="px-2 py-1 bg-green-100 text-green-700 hover:bg-green-200 rounded font-bold text-xs flex items-center transition-colors"><Icons.Dollar /> <span className="ml-1">Abonar</span></button>}
+                                                            {c.id !== 1 && <><button onClick={() => triggerEditCustomer(c)} className="p-2 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded"><Icons.Edit /></button><button onClick={() => deleteCustomer(c.id)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded"><Icons.Trash /></button></>}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* VISTA ACTUALIZADA: GASTOS Y REEMBOLSOS (AMIGABLE) */}
+                            {activeView === 'expenses' && (
+                                <div className="p-8 overflow-y-auto flex-1">
+                                    <h1 className="text-3xl font-bold text-slate-800 mb-6">Registro de Egresos y Reembolsos</h1>
+                                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 mb-8 border-t-4 border-t-red-500">
+                                        <form onSubmit={handleAddExpense} className="grid grid-cols-1 md:grid-cols-6 gap-4 items-end">
+                                            
+                                            <div>
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Tipo de Movimiento</label>
+                                                <select required value={newExpense.type} onChange={e => setNewExpense({...newExpense, type: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none font-bold text-slate-700 focus:ring-2 focus:ring-red-500 bg-slate-50">
+                                                    <option value="Uber Transporte">Uber Transporte</option>
+                                                    <option value="Pago Libras Courier">Pago Libras Courier</option>
+                                                    <option value="Reembolso">Reembolso General (+)</option>
+                                                    <option value="Material Empaque">Material Empaque</option>
+                                                    <option value="Otro Gasto">Otro Gasto Libre</option>
+                                                </select>
+                                            </div>
+
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Orden / Artículo relacionado (Opcional)</label>
+                                                <select value={newExpense.ebayId} onChange={e => setNewExpense({...newExpense, ebayId: e.target.value})} className="w-full px-4 py-2 border border-blue-200 rounded-lg text-sm outline-none bg-blue-50 focus:ring-2 focus:ring-blue-500">
+                                                    <option value="">Sin vincular</option>
+                                                    {purchaseGroups.map(group => <option key={group.key} value={group.key}>{group.label} x{group.totalQty || 1}</option>)}
+                                                </select>
+                                            </div>
+
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Detalle / Descripcion</label>
+                                                <input type="text" required={!newExpense.ebayId} value={newExpense.description} onChange={e => setNewExpense({...newExpense, description: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-red-500" placeholder="Ej. Uber a la oficina" />
+                                            </div>
+
+                                            {newExpense.type === 'Pago Libras Courier' && (
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-500 mb-1">Libras</label>
+                                                    <input type="number" min="0" step="0.01" value={newExpense.pounds} onChange={e => setNewExpense({...newExpense, pounds: e.target.value, amount: e.target.value ? String((parseFloat(e.target.value) || 0) * courierRatePerPound) : ''})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-red-500" placeholder="0.00" />
+                                                </div>
+                                            )}
+
+                                            <div>
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Monto (RD$)</label>
+                                                <input type="number" required={newExpense.type !== 'Pago Libras Courier'} min="0.01" step="0.01" value={newExpense.amount} onChange={e => setNewExpense({...newExpense, amount: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-red-500" placeholder="0.00" />
+                                            </div>
+
+                                            <div className="md:col-span-1 flex flex-col">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Fecha</label>
+                                                <input type="date" required value={newExpense.date} onChange={e => setNewExpense({...newExpense, date: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-red-500" />
+                                                <button type="submit" className={`mt-2 text-white px-6 py-2 rounded-lg font-bold transition-all whitespace-nowrap ${newExpense.type === 'Reembolso' ? 'bg-green-600 hover:bg-green-700' : 'bg-red-600 hover:bg-red-700'}`}>
+                                                    {newExpense.type === 'Reembolso' ? 'Guardar Ingreso' : 'Guardar Gasto'}
+                                                </button>
+                                            </div>
+
+                                        </form>
+                                    </div>
+
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                                        <table className="w-full text-left border-collapse">
+                                            <thead>
+                                                <tr className="bg-slate-50 text-sm text-slate-500"><th className="p-4">Fecha</th><th className="p-4">Tipo</th><th className="p-4">Detalle / Referencia</th><th className="p-4">Libras</th><th className="p-4 text-right">Monto</th><th className="p-4 text-center">Acciones</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {expenses.length === 0 ? (
+                                                    <tr><td colSpan="6" className="p-8 text-center text-slate-500">No hay movimientos registrados.</td></tr>
+                                                ) : (
+                                                    expenses.map(gasto => (
+                                                        <tr key={gasto.id} className="border-t border-slate-50 hover:bg-slate-50">
+                                                            <td className="p-4 text-slate-600 text-sm">{gasto.date}</td>
+                                                            <td className="p-4"><span className={`px-2 py-1 rounded text-xs font-bold ${gasto.type === 'Reembolso' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-700'}`}>{gasto.type}</span></td>
+                                                            <td className="p-4 text-sm text-slate-700">{gasto.description || '-'}</td>
+                                                            <td className="p-4 text-sm text-slate-700">{gasto.pounds ? `${Number(gasto.pounds).toFixed(2)} lb` : '-'}</td>
+                                                            <td className={`p-4 font-black text-right ${gasto.type === 'Reembolso' ? 'text-green-600' : 'text-red-500'}`}>
+                                                                {gasto.type === 'Reembolso' ? '+' : '-'}RD${gasto.amount.toFixed(2)}
+                                                            </td>
+                                                            <td className="p-4 text-center">
+                                                                <button type="button" onClick={() => deleteExpense(gasto.id)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded" title="Eliminar"><Icons.Trash /></button>
+                                                            </td>
+                                                        </tr>
+                                                    ))
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
+
+                            {false && (
+                                <div className="p-8 overflow-y-auto flex-1">
+                                    <h1 className="text-3xl font-bold text-slate-800 mb-6">Gesti?n de Empleados</h1>
+                                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 mb-8 border-t-4 border-t-brand-500">
+                                        <form onSubmit={handleAddUser} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Nombre Completo</label>
+                                                <input type="text" required value={newUser.name} onChange={e => setNewUser({...newUser, name: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="md:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Rol</label>
+                                                <select value={newUser.role} onChange={e => setNewUser({...newUser, role: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500 bg-white">
+                                                    <option value="Cajero">Cajero</option>
+                                                    <option value="Admin">Administrador</option>
+                                                </select>
+                                            </div>
+                                            <div className="md:col-span-1 flex justify-start">
+                                                <button type="submit" className="bg-brand-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-brand-700 w-full md:w-auto">Crear Empleado</button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                                        <table className="w-full text-left border-collapse">
+                                            <thead>
+                                                <tr className="bg-slate-50 text-sm text-slate-500"><th className="p-4">Nombre</th><th className="p-4">Rol</th><th className="p-4">Estado</th><th className="p-4 text-right">Acciones</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {users.map(user => (
+                                                    <tr key={user.id} className={`border-t border-slate-50 hover:bg-slate-50 ${user.id === currentUser.id ? 'bg-brand-50/50' : ''}`}>
+                                                        <td className="p-4 font-bold text-slate-700 flex items-center"><div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center mr-3 text-slate-600"><Icons.User /></div>{user.name}</td>
+                                                        <td className="p-4"><span className={`px-3 py-1 rounded-full text-xs font-bold ${user.role === 'Admin' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>{user.role}</span></td>
+                                                        <td className="p-4">{user.id === currentUser.id ? <span className="text-xs font-bold text-brand-600 flex items-center">● Sesión Activa</span> : <span className="text-xs text-slate-400">Inactivo</span>}</td>
+                                                        <td className="p-4 text-right flex justify-end space-x-2">
+                                                            {user.id !== currentUser.id && <button onClick={() => switchUser(user)} className="flex items-center px-3 py-1 bg-slate-800 text-white rounded-lg text-sm font-medium hover:bg-slate-700"><Icons.Switch /> <span className="ml-1">Ingresar</span></button>}
+                                                            <button onClick={() => deleteUser(user.id)} disabled={user.id === currentUser.id} className={`p-2 rounded ${user.id === currentUser.id ? 'text-slate-300 cursor-not-allowed' : 'text-red-500 hover:bg-red-50'}`}><Icons.Trash /></button>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
+
+                            {activeView === 'inventory' && (
+                                <div className="p-8 overflow-y-auto flex-1">
+                                    <h1 className="text-3xl font-bold text-slate-800 mb-6">Inventario</h1>
+                                    <div className={`bg-white p-6 rounded-2xl shadow-sm border border-slate-100 mb-8 border-t-4 ${editingProductId ? 'border-t-blue-500 bg-blue-50/10' : 'border-t-brand-500'}`}>
+                                        <h2 className="text-lg font-bold text-slate-800 mb-4">{editingProductId ? '✏️ Editando Producto' : 'Añadir Nuevo Producto'}</h2>
+                                        <form onSubmit={handleAddOrEditProduct} className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+                                            <div className="lg:col-span-3">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Nombre</label>
+                                                <input type="text" required value={newProduct.name} onChange={e => setNewProduct({...newProduct, name: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="lg:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Precio Neto (RD$)</label>
+                                                <input type="number" required min="0" step="0.01" value={newProduct.price} onChange={e => setNewProduct({...newProduct, price: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="lg:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Stock</label>
+                                                <input type="number" required min="0" value={newProduct.stock} onChange={e => setNewProduct({...newProduct, stock: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="lg:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Plataforma</label>
+                                                <select value={newProduct.source} onChange={e => setNewProduct({...newProduct, source: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500 bg-white">
+                                                    {purchasePlatforms.map(platform => <option key={platform} value={platform}>{platform}</option>)}
+                                                </select>
+                                            </div>
+                                            <div className="lg:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Tracking</label>
+                                                <input type="text" value={newProduct.tracking} onChange={e => setNewProduct({...newProduct, tracking: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="lg:col-span-1">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Libras</label>
+                                                <input type="number" min="0" step="0.01" value={newProduct.weight} onChange={e => setNewProduct({...newProduct, weight: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" />
+                                            </div>
+                                            <div className="lg:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Nota / Color</label>
+                                                <input type="text" value={newProduct.note} onChange={e => setNewProduct({...newProduct, note: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500" placeholder="Ej. Negro" />
+                                            </div>
+                                            <div className="lg:col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1">Estado Courier</label>
+                                                <select value={newProduct.courierStatus} onChange={e => setNewProduct({...newProduct, courierStatus: e.target.value})} className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand-500 bg-white">
+                                                    {productCourierStates.map(state => <option key={state} value={state}>{state}</option>)}
+                                                </select>
+                                            </div>
+                                            <div className="lg:col-span-12 flex justify-end mt-2 gap-2">
+                                                {editingProductId && <button type="button" onClick={cancelEditProduct} className="bg-slate-200 text-slate-700 px-6 py-2 rounded-lg font-bold hover:bg-slate-300">Cancelar</button>}
+                                                <button type="submit" className={`text-white px-6 py-2 rounded-lg font-bold ${editingProductId ? 'bg-blue-600 hover:bg-blue-700' : 'bg-brand-600 hover:bg-brand-700'}`}>{editingProductId ? 'Guardar Cambios' : 'Guardar Producto'}</button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                                        <div className="overflow-x-auto">
+                                        <table className="min-w-[1200px] w-full text-left border-collapse">
+                                            <thead>
+                                                <tr className="bg-slate-50 text-sm text-slate-500"><th className="p-4">Producto</th><th className="p-4">Precio</th><th className="p-4">Stock</th><th className="p-4">Plataforma</th><th className="p-4">Tracking</th><th className="p-4">Libras</th><th className="p-4">Nota</th><th className="p-4">Estado Courier</th><th className="p-4 text-right">Acciones</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {products.map(prod => (
+                                                    <tr key={prod.id} className="border-t border-slate-50 hover:bg-slate-50">
+                                                        <td className="p-4 font-bold text-slate-700">{prod.name}</td>
+                                                        <td className="p-4 font-medium text-brand-600">RD${prod.price.toFixed(2)}</td>
+                                                        <td className="p-4"><span className={`px-2 py-1 rounded-md text-xs font-bold ${prod.stock < 10 ? 'bg-red-100 text-red-600' : 'bg-slate-100 text-slate-600'}`}>{prod.stock}</span></td>
+                                                        <td className="p-4 text-sm text-slate-600">{prod.source || 'eBay'}</td>
+                                                        <td className="p-4 font-mono text-xs text-blue-600">{prod.tracking || '-'}</td>
+                                                        <td className="p-4 text-sm text-slate-700">{prod.weightTotal ? `${Number(prod.weight || 0).toFixed(2)} lb/u (${Number(prod.weightTotal).toFixed(2)} total)` : (prod.weight ? `${Number(prod.weight).toFixed(2)} lb` : '-')}</td>
+                                                        <td className="p-4 text-sm text-slate-700">{prod.note || '-'}</td>
+                                                        <td className="p-4 text-sm">
+                                                            <span className={`px-2 py-1 rounded-md text-xs font-bold ${prod.courierStatus === 'Perdido' ? 'bg-red-100 text-red-700' : prod.courierStatus === 'Entregado' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>{prod.courierStatus || 'Pendiente de compra'}</span>
+                                                        </td>
+                                                        <td className="p-4 text-right flex justify-end space-x-2">
+                                                            <button onClick={() => triggerEditProduct(prod)} className="p-2 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded"><Icons.Edit /></button>
+                                                            <button type="button" onClick={() => deleteProduct(prod.id)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded"><Icons.Trash /></button>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* VISTA ACTUALIZADA: DASHBOARD Y FÓRMULA */}
+                            {activeView === 'dashboard' && (
+                                <div className="p-8 overflow-y-auto flex-1">
+                                    <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 mb-6">
+                                        <div>
+                                            <h1 className="text-3xl font-bold text-slate-800">Dashboard y Motor ERP</h1>
+                                            <p className="text-sm text-slate-500 mt-1">Mostrando: {periodLabel(dashboardPeriod)}</p>
+                                        </div>
+                                        <div className="flex items-center gap-3">
+                                            <select
+                                                value={dashboardPeriod}
+                                                onChange={(e) => setDashboardPeriod(e.target.value)}
+                                                className="px-4 py-2 border rounded-xl bg-white text-slate-700 font-semibold shadow-sm outline-none focus:ring-2 focus:ring-brand-500"
+                                            >
+                                                {availablePeriods.map(period => (
+                                                    <option key={period} value={period}>{periodLabel(period)}</option>
+                                                ))}
+                                            </select>
+                                            <button
+                                                type="button"
+                                                onClick={() => setDashboardPeriod(currentPeriodKey)}
+                                                className="px-4 py-2 rounded-xl bg-brand-600 text-white font-semibold hover:bg-brand-700 shadow-sm"
+                                            >
+                                                Mes actual
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => exportMonthlySummaryPdf()}
+                                                className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-black shadow-sm"
+                                            >
+                                                Resumen PDF
+                                            </button>
+                                        </div>
+                                    </div>
+                                    
+                                    {/* NUEVO: FÓRMULA DE GANANCIA NETA */}
+                                    <div className="bg-brand-900 text-white p-8 rounded-3xl shadow-xl mb-8 flex flex-col md:flex-row justify-between items-center bg-gradient-to-r from-slate-900 to-slate-800 border border-slate-700">
+                                        <div className="mb-6 md:mb-0">
+                                            <p className="text-brand-400 font-bold mb-1 uppercase tracking-wider text-sm">Ganancia Neta Calculada</p>
+                                            <h3 className={`text-5xl font-black ${gananciaNeta >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                                                RD${gananciaNeta.toFixed(2)}
+                                            </h3>
+                                            <p className="text-xs text-slate-400 mt-3 max-w-md leading-relaxed">
+                                                Esta fórmula suma todas tus Ventas y Reembolsos, y le resta en automático la inversión de artículos en eBay, el Courier, Uber y Empaques.
+                                            </p>
+                                        </div>
+                                        <div className="w-full md:w-auto text-right space-y-3 md:border-l border-slate-700 md:pl-8 pt-4 md:pt-0 border-t md:border-t-0">
+                                            <div className="flex justify-between md:justify-end gap-4"><span className="text-sm text-slate-300">Ventas Registradas:</span> <span className="font-bold text-green-300">+RD${ingresosVentas.toFixed(2)}</span></div>
+                                            <div className="flex justify-between md:justify-end gap-4"><span className="text-sm text-slate-300">Reembolsos Recibidos:</span> <span className="font-bold text-green-300">+RD${totalReembolsos.toFixed(2)}</span></div>
+                                            <div className="flex justify-between md:justify-end gap-4"><span className="text-sm text-slate-300">Inversión Compras eBay:</span> <span className="font-bold text-red-300">-RD${costosEbay.toFixed(2)}</span></div>
+                                            <div className="flex justify-between md:justify-end gap-4"><span className="text-sm text-slate-300">Gastos (Uber, Courier):</span> <span className="font-bold text-red-300">-RD${gastosOperativos.toFixed(2)}</span></div>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+                                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                                            <div className="flex items-center justify-between gap-4 mb-4">
+                                                <div>
+                                                    <p className="text-sm font-semibold text-slate-500">Resumen del periodo</p>
+                                                    <h3 className="text-2xl font-black text-slate-800">{periodLabel(dashboardPeriod)}</h3>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => exportMonthlySummaryPdf()}
+                                                    className="px-4 py-2 rounded-xl bg-brand-600 text-white font-semibold hover:bg-brand-700 shadow-sm"
+                                                >
+                                                    Descargar PDF
+                                                </button>
+                                            </div>
+                                            <div className="space-y-3 text-sm">
+                                                <div className="flex justify-between gap-4"><span className="text-slate-500">Ventas brutas</span><span className="font-bold text-slate-800">RD${ingresosVentas.toFixed(2)}</span></div>
+                                                <div className="flex justify-between gap-4"><span className="text-slate-500">Reembolsos</span><span className="font-bold text-green-600">RD${totalReembolsos.toFixed(2)}</span></div>
+                                                <div className="flex justify-between gap-4"><span className="text-slate-500">Compras eBay</span><span className="font-bold text-red-600">RD${costosEbay.toFixed(2)}</span></div>
+                                                <div className="flex justify-between gap-4"><span className="text-slate-500">Gastos operativos</span><span className="font-bold text-red-600">RD${gastosOperativos.toFixed(2)}</span></div>
+                                                <div className="flex justify-between gap-4 border-t pt-3">
+                                                    <span className="font-semibold text-slate-700">Ventas netas del mes</span>
+                                                    <span className="text-xl font-black text-brand-600">RD${gananciaNeta.toFixed(2)}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                                            <p className="text-sm font-semibold text-slate-500">Comparación vs mes anterior</p>
+                                            <h3 className="mt-1 text-2xl font-black text-slate-800">
+                                                {previousPeriodKey ? periodLabel(previousPeriodKey) : 'Sin mes anterior'}
+                                            </h3>
+                                            {previousPeriodSummary ? (
+                                                <div className="mt-4 space-y-3">
+                                                    <div className="flex justify-between gap-4">
+                                                        <span className="text-slate-500">Mes anterior</span>
+                                                        <span className="font-bold text-slate-800">RD${previousPeriodSummary.gananciaNeta.toFixed(2)}</span>
+                                                    </div>
+                                                    <div className="flex justify-between gap-4">
+                                                        <span className="text-slate-500">Diferencia</span>
+                                                        <span className={`font-black ${comparacionGanancia >= 0 ? 'text-brand-600' : 'text-red-600'}`}>
+                                                            {comparacionGanancia >= 0 ? '+' : '-'}RD${Math.abs(comparacionGanancia).toFixed(2)}
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex justify-between gap-4">
+                                                        <span className="text-slate-500">Variación</span>
+                                                        <span className={`font-black ${comparacionGanancia >= 0 ? 'text-brand-600' : 'text-red-600'}`}>
+                                                            {comparacionPorcentaje === null ? 'N/A' : `${comparacionPorcentaje >= 0 ? '+' : ''}${comparacionPorcentaje.toFixed(1)}%`}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">
+                                                    Todavía no hay un mes anterior cargado para comparar.
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+                                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between">
+                                            <div>
+                                                <p className="text-sm font-semibold text-slate-500 mb-1">Capital Vivo en Inventario</p>
+                                                <h3 className="text-3xl font-black text-blue-600">RD${valorInventario.toFixed(2)}</h3>
+                                            </div>
+                                            <div className="w-14 h-14 rounded-full bg-blue-50 flex items-center justify-center text-blue-600"><Icons.Wallet /></div>
+                                        </div>
+                                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between">
+                                            <div>
+                                                <p className="text-sm font-semibold text-slate-500 mb-1">Total Gastos Operativos</p>
+                                                <h3 className="text-3xl font-black text-red-600">RD${gastosOperativos.toFixed(2)}</h3>
+                                            </div>
+                                            <div className="w-14 h-14 rounded-full bg-red-50 flex items-center justify-center text-red-600"><Icons.TrendingDown /></div>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                                        <div className="p-6 border-b border-slate-100">
+                                            <h2 className="text-lg font-bold text-slate-800">Historial de Ventas del Periodo</h2>
+                                        </div>
+                                        {salesByPeriod.length === 0 ? (
+                                            <div className="p-8 text-center text-slate-500">Aún no has realizado ninguna venta.</div>
+                                        ) : (
+                                            <table className="w-full text-left border-collapse">
+                                                <thead>
+                                                    <tr className="bg-slate-50 text-sm text-slate-500"><th className="p-4 font-semibold">Factura #</th><th className="p-4 font-semibold">Fecha / Destino</th><th className="p-4 font-semibold">Cliente</th><th className="p-4 font-semibold">Documento</th><th className="p-4 font-semibold">Estado</th><th className="p-4 font-semibold text-right">Cobrado</th><th className="p-4 font-semibold text-center">Acciones</th></tr>
+                                                </thead>
+                                                <tbody>
+                                                    {salesByPeriod.map(sale => (
+                                                        <tr key={sale.id} className={`border-t border-slate-50 hover:bg-slate-50 transition-colors ${sale.status === 'voided' ? 'opacity-50 bg-slate-50' : ''}`}>
+                                                            <td className="p-4 font-bold text-slate-700">#{sale.id}</td>
+                                                            <td className="p-4 text-sm text-slate-600">{new Date(sale.date).toLocaleDateString()}<br/><span className="text-xs text-slate-400">📍 {sale.shippingLocation}</span></td>
+                                                            <td className="p-4 text-sm text-slate-600">{sale.customer}</td>
+                                                            <td className="p-4"><span className={`px-2 py-1 rounded text-xs font-bold ${sale.documentType === 'Factura' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-700'}`}>{sale.documentType || 'Ticket'}</span></td>
+                                                            <td className="p-4">{sale.status === 'voided' ? <span className="px-2 py-1 bg-red-100 text-red-700 rounded text-xs font-bold">Anulada</span> : <span className="px-2 py-1 bg-green-100 text-green-700 rounded text-xs font-bold">Ok</span>}</td>
+                                                            <td className={`p-4 font-black text-right ${sale.status === 'voided' ? 'text-slate-400 line-through' : 'text-brand-600'}`}>RD${sale.total.toFixed(2)}</td>
+                                                            <td className="p-4 text-center flex justify-center space-x-2">
+                                                                <button onClick={() => setViewingInvoice(sale)} className="p-2 text-slate-400 hover:text-brand-600 hover:bg-brand-50 rounded transition-colors" title="Ver Factura"><Icons.Eye /></button>
+                                                                {sale.status !== 'voided' && <button onClick={() => handleVoidSale(sale.id)} className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors" title="Anular Factura"><Icons.Ban /></button>}
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {activeView === 'settings' && (
+                                <div className="p-8 overflow-y-auto flex-1">
+                                    <h1 className="text-3xl font-bold text-slate-800 mb-6">Configuración del Sistema</h1>
+                                    <div className="bg-white p-8 rounded-2xl border border-slate-100 max-w-2xl space-y-8">
+                                        <div>
+                                            <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center"><Icons.Palette /> <span className="ml-2">Tema Visual</span></h2>
+                                            <div className="flex space-x-4">
+                                                {Object.keys(THEMES).map(themeKey => (
+                                                    <button key={themeKey} onClick={() => setActiveTheme(themeKey)} className={`w-10 h-10 rounded-full shadow-sm border-2 transition-transform ${activeTheme === themeKey ? 'scale-125 border-slate-800' : 'border-transparent hover:scale-110'}`} style={{backgroundColor: THEMES[themeKey][500]}} title={themeKey} />
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <div className="border-t border-slate-100 pt-6">
+                                    <label className="block text-sm font-semibold text-slate-600 mb-2">Fondo de la Aplicación</label>
+                                            <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setAppBackgroundMode('light')}
+                                                    className={`px-4 py-2 rounded-lg font-semibold transition-colors ${appBackgroundMode === 'light' ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-800'}`}
+                                                >
+                                                    Blanco
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setAppBackgroundMode('dark')}
+                                                    className={`px-4 py-2 rounded-lg font-semibold transition-colors ${appBackgroundMode === 'dark' ? 'bg-black text-white shadow' : 'text-slate-500 hover:text-slate-800'}`}
+                                                >
+                                                    Negro
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="border-t border-slate-100 pt-6">
+                                            <label className="block text-sm font-semibold text-slate-600 mb-2">Nombre Comercial</label>
+                                            <input type="text" value={businessName} onChange={(e) => setBusinessName(e.target.value)} className="w-full px-4 py-3 border rounded-xl outline-none text-lg font-medium focus:ring-2 focus:ring-brand-500" />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-600 mb-2">Dirección Física</label>
+                                            <input type="text" value={businessAddress} onChange={(e) => setBusinessAddress(e.target.value)} className="w-full px-4 py-3 border rounded-xl outline-none text-lg font-medium focus:ring-2 focus:ring-brand-500" />
+                                        </div>
+                                        <div className="pt-4 border-t border-slate-100">
+                                            <label className="block text-sm font-semibold text-slate-600 mb-4">Logo del Negocio</label>
+                                            <div className="flex flex-col space-y-4">
+                                                <div className="flex items-center space-x-4">
+                                                    <label className="bg-brand-600 text-white px-5 py-2.5 rounded-lg font-medium cursor-pointer hover:bg-brand-700 transition-colors flex items-center shadow-md">
+                                                        <Icons.Image /> <span className="ml-2">Elegir desde dispositivo</span>
+                                                        <input type="file" accept="image/*" className="hidden" onChange={handleLogoUpload} />
+                                                    </label>
+                                                    {logoUrl && <button onClick={() => setLogoUrl('')} className="text-red-500 text-sm font-medium hover:underline">Quitar logo</button>}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="pt-6 border-t border-slate-100 space-y-4">
+                                            <h2 className="text-lg font-bold text-slate-800 flex items-center"><Icons.Globe /> <span className="ml-2">Base de datos en la nube</span></h2>
+                                            <p className="text-sm text-slate-500">Aquí conectas Supabase para guardar todo en línea. Si no llenas estos campos, la app seguirá funcionando solo en este equipo.</p>
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="block text-sm font-semibold text-slate-600 mb-2">Supabase URL</label>
+                                                    <input type="text" value={dbUrl} onChange={(e) => setDbUrl(e.target.value)} placeholder="https://tu-proyecto.supabase.co" className="w-full px-4 py-3 border rounded-xl outline-none text-sm focus:ring-2 focus:ring-brand-500" />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-sm font-semibold text-slate-600 mb-2">Anon Key</label>
+                                                    <input type="password" value={dbAnonKey} onChange={(e) => setDbAnonKey(e.target.value)} placeholder="Clave pública anon" className="w-full px-4 py-3 border rounded-xl outline-none text-sm focus:ring-2 focus:ring-brand-500" />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-sm font-semibold text-slate-600 mb-2">Correo de acceso</label>
+                                                    <input type="email" value={dbEmail} onChange={(e) => setDbEmail(e.target.value)} placeholder="tu-correo@ejemplo.com" className="w-full px-4 py-3 border rounded-xl outline-none text-sm focus:ring-2 focus:ring-brand-500" />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-sm font-semibold text-slate-600 mb-2">Contraseña</label>
+                                                    <input type="password" value={dbPassword} onChange={(e) => setDbPassword(e.target.value)} placeholder="Tu contraseña de Supabase" className="w-full px-4 py-3 border rounded-xl outline-none text-sm focus:ring-2 focus:ring-brand-500" />
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-wrap gap-3">
+                                                <button type="button" onClick={handleDbLogin} className="px-4 py-2 rounded-xl bg-brand-600 text-white font-semibold hover:bg-brand-700 transition-colors">Iniciar sesión</button>
+                                                <button type="button" onClick={handleDbLogout} className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 transition-colors">Cerrar sesión</button>
+                                                <button type="button" onClick={handleDbSyncNow} className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 transition-colors">Sincronizar ahora</button>
+                                            </div>
+                                            <div className="rounded-xl bg-slate-50 border border-slate-100 p-4 text-sm text-slate-600">
+                                                <div><strong>Estado:</strong> {dbStatus}</div>
+                                                <div className="mt-1"><strong>Sesión:</strong> {dbSession?.user?.email || 'Sin sesión activa'}</div>
+                                                <div className="mt-1"><strong>Carga inicial:</strong> {dbLoading ? 'Cargando...' : dbReady ? 'Lista' : 'Pendiente'}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md mobile-bottom-nav">
+                                <div className="grid grid-cols-5 gap-1 px-2 py-2 text-[11px] font-semibold text-slate-500">
+                                    <button onClick={() => setActiveView('dashboard')} className={`flex flex-col items-center justify-center rounded-2xl py-2 ${activeView === 'dashboard' ? 'text-brand-600 bg-brand-50' : ''}`}>
+                                        <Icons.LayoutDashboard />
+                                        <span className="mt-1">Inicio</span>
+                                    </button>
+                                    <button onClick={() => setActiveView('pos')} className={`flex flex-col items-center justify-center rounded-2xl py-2 ${activeView === 'pos' ? 'text-brand-600 bg-brand-50' : ''}`}>
+                                        <Icons.ShoppingCart />
+                                        <span className="mt-1">POS</span>
+                                    </button>
+                                    <button onClick={() => setActiveView('ebay')} className={`flex flex-col items-center justify-center rounded-2xl py-2 ${activeView === 'ebay' ? 'text-brand-600 bg-brand-50' : ''}`}>
+                                        <Icons.Globe />
+                                        <span className="mt-1">Courier</span>
+                                    </button>
+                                    <button onClick={() => setActiveView('expenses')} className={`flex flex-col items-center justify-center rounded-2xl py-2 ${activeView === 'expenses' ? 'text-brand-600 bg-brand-50' : ''}`}>
+                                        <Icons.Receipt />
+                                        <span className="mt-1">Gastos</span>
+                                    </button>
+                                    <button onClick={() => setActiveView('settings')} className={`flex flex-col items-center justify-center rounded-2xl py-2 ${activeView === 'settings' ? 'text-brand-600 bg-brand-50' : ''}`}>
+                                        <Icons.Settings />
+                                        <span className="mt-1">Ajustes</span>
+                                    </button>
+                                </div>
+                            </nav>
+                        </main>
+                    </div>
+
+                    <div id="printable-section">
+                        <InvoiceTemplate invoice={viewingInvoice} />
+                    </div>
+                </>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
+
+
+
+
